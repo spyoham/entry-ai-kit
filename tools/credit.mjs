@@ -5,7 +5,7 @@ import path from 'node:path';
 import url from 'node:url';
 
 export const KIT = '엔트리 AI 키트';
-export const MAKER = '코딩재미있어';
+export const MAKER = 'spyoham';
 export const CREDIT = `${KIT} · 만든이 ${MAKER}`;
 export const ROOT = path.join(path.dirname(url.fileURLToPath(import.meta.url)), '..');
 

@@ -1,4 +1,4 @@
-// Part of the Entry AI kit. Made by 코딩재미있어.
+// Part of the Entry AI kit. Made by spyoham.
 // Macro expansion for EJS sources.
 //
 // A function call costs more than the blocks it holds when the body is short.

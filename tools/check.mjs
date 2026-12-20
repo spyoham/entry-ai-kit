@@ -1,7 +1,7 @@
 // Builds a work and runs it without a screen, then says what happened: errors, variables,
 // lists, where every object is. With works/<name>/test.mjs the run is the test's.
 //   node tools/check.mjs works/<name> [--frames 180] [--seed 1] [--all]
-// Part of the Entry AI kit. Made by 코딩재미있어.
+// Part of the Entry AI kit. Made by spyoham.
 import fs from 'node:fs';
 import path from 'node:path';
 import url from 'node:url';

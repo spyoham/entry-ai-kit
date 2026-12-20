@@ -1,6 +1,6 @@
 // Shows a work in the browser: builds it on every page load and runs it in the kit's own runner.
 //   node tools/preview.mjs works/<name> [--port 3210]
-// Part of the Entry AI kit. Made by 코딩재미있어.
+// Part of the Entry AI kit. Made by spyoham.
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';

@@ -1,7 +1,7 @@
 // The kit checks itself: the language test against the values real Entry gave, the messages a
 // mistake gets, and every work under works/.
 //   node tools/selftest.mjs
-// Part of the Entry AI kit. Made by 코딩재미있어.
+// Part of the Entry AI kit. Made by spyoham.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

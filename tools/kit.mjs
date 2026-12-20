@@ -1,6 +1,6 @@
 // What a work's work.mjs is written with: objects, text boxes, pictures, sounds.
 // Described in docs/03-작품-구성.md.
-// Part of the Entry AI kit. Made by 코딩재미있어.
+// Part of the Entry AI kit. Made by spyoham.
 import zlib from 'node:zlib';
 
 /* ------------------------------------------------------------------ PNG --- */

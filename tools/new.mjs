@@ -1,6 +1,6 @@
 // Starts a new work: works/<name>/ with a work.mjs, a main.js and a test.mjs to fill in.
 //   node tools/new.mjs <name> ["보이는 이름"]
-// Part of the Entry AI kit. Made by 코딩재미있어.
+// Part of the Entry AI kit. Made by spyoham.
 import fs from 'node:fs';
 import path from 'node:path';
 import { checkCredit, ROOT } from './credit.mjs';

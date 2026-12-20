@@ -1,6 +1,6 @@
 // Builds a work: works/<name>/work.mjs + its EJS sources -> out/<name>.ent
 //   node tools/build.mjs works/<name> [--out file.ent] [--quiet]
-// Part of the Entry AI kit. Made by 코딩재미있어.
+// Part of the Entry AI kit. Made by spyoham.
 import fs from 'node:fs';
 import path from 'node:path';
 import url from 'node:url';

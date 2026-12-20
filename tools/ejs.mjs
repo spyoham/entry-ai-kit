@@ -1,5 +1,5 @@
 // EJS: a small JavaScript subset compiled to Entry blocks.
-// Part of the Entry AI kit. Made by 코딩재미있어.
+// Part of the Entry AI kit. Made by spyoham.
 // The language is described in docs/01-언어.md and docs/02-내장-함수.md.
 import * as acorn from 'acorn';
 import { expandPagedSource, rewritePaged } from './paged.mjs';

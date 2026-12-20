@@ -1,6 +1,6 @@
 // Packs a project into an Entry work file (.ent): a gzip-compressed tar that holds
 // temp/project.json and the pictures and sounds.
-// Part of the Entry AI kit. Made by 코딩재미있어.
+// Part of the Entry AI kit. Made by spyoham.
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';

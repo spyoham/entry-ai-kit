@@ -1,4 +1,4 @@
-// Part of the Entry AI kit. Made by 코딩재미있어.
+// Part of the Entry AI kit. Made by spyoham.
 // Paged lists: playentry keeps at most 5000 items in a list (a push past that
 // drops the oldest item), so a long list X is declared `let X = paged(N);` and
 // becomes N plain lists X1..XN of PAGE items each. The compiler rewrites every
