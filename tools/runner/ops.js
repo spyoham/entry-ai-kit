@@ -1,0 +1,876 @@
+/**
+ * What the blocks do. `makeOps(vm)` returns the functions the compiled code calls.
+ * Functions written as generators are the blocks that wait.
+ */
+import { STOP, Entity, PenLayer, MAX_CLONES } from './runtime.js';
+import { hex2rgb, isNumber, madeValue } from './helpers.js';
+import * as C from './collide.js';
+import { makeTableOps } from './table.js';
+
+const FLOAT_RE = /\d+\.{1}\d+$/;
+
+/** Entry.convertToRoundedDecimals(value, 3) */
+function rounded(value) {
+    if (!isNumber(value) || !FLOAT_RE.test(value)) return value;
+    return Number(`${Math.round(`${value}e3`)}e-3`);
+}
+function dialogText(message) {
+    if (message === '') return '    ';
+    if (typeof message === 'boolean') return message ? 'True' : 'False';
+    return String(rounded(`${message}`));
+}
+const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+
+function isConvex(pts) {
+    const n = pts.length / 2;
+    let sign = 0;
+    for (let i = 0; i < n; i++) {
+        const ax = pts[2 * i], ay = pts[2 * i + 1];
+        const bx = pts[2 * ((i + 1) % n)], by = pts[2 * ((i + 1) % n) + 1];
+        const cx = pts[2 * ((i + 2) % n)], cy = pts[2 * ((i + 2) % n) + 1];
+        const cross = (bx - ax) * (cy - by) - (by - ay) * (cx - bx);
+        if (cross !== 0) {
+            const s = cross > 0 ? 1 : -1;
+            if (sign === 0) sign = s;
+            else if (s !== sign) return false;
+        }
+    }
+    return true;
+}
+/** Ear clipping of a simple polygon: index triples, or null when it does not work out. */
+function triangulate(pts) {
+    const n = pts.length / 2;
+    let area = 0;
+    for (let i = 0; i < n; i++) {
+        const j = (i + 1) % n;
+        area += pts[2 * i] * pts[2 * j + 1] - pts[2 * j] * pts[2 * i + 1];
+    }
+    if (area === 0) return null;
+    const ccw = area > 0;
+    const idx = [];
+    for (let i = 0; i < n; i++) idx.push(i);
+    const out = [];
+    let guard = n * n;
+    while (idx.length > 3 && guard-- > 0) {
+        let clipped = false;
+        for (let k = 0; k < idx.length; k++) {
+            const i0 = idx[(k + idx.length - 1) % idx.length];
+            const i1 = idx[k];
+            const i2 = idx[(k + 1) % idx.length];
+            const ax = pts[2 * i0], ay = pts[2 * i0 + 1];
+            const bx = pts[2 * i1], by = pts[2 * i1 + 1];
+            const cx = pts[2 * i2], cy = pts[2 * i2 + 1];
+            const cross = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+            if (ccw ? cross <= 0 : cross >= 0) continue;
+            let inside = false;
+            for (let m = 0; m < idx.length && !inside; m++) {
+                const im = idx[m];
+                if (im === i0 || im === i1 || im === i2) continue;
+                const px = pts[2 * im], py = pts[2 * im + 1];
+                const d1 = (bx - ax) * (py - ay) - (by - ay) * (px - ax);
+                const d2 = (cx - bx) * (py - by) - (cy - by) * (px - bx);
+                const d3 = (ax - cx) * (py - cy) - (ay - cy) * (px - cx);
+                inside = ccw ? d1 >= 0 && d2 >= 0 && d3 >= 0 : d1 <= 0 && d2 <= 0 && d3 <= 0;
+            }
+            if (inside) continue;
+            out.push(i0, i1, i2);
+            idx.splice(k, 1);
+            clipped = true;
+            break;
+        }
+        if (!clipped) return null;
+    }
+    if (idx.length !== 3) return null;
+    out.push(idx[0], idx[1], idx[2]);
+    return out;
+}
+
+export function makeOps(vm) {
+    const O = {};
+    const H = vm.H;
+    const host = vm.host;
+    const fps = () => vm.fps;
+
+    /* ------------------------------------------------------------------ threads --- */
+
+    O.die = () => { throw STOP; };
+    O.spin = () => {
+        if (vm.spinLimit > 0 && performance.now() - vm.frameStart > vm.spinLimit) {
+            throw new Error('한 프레임이 끝나지 않습니다 (기다리지 않는 반복이 너무 오래 돕니다)');
+        }
+    };
+    O.wait = function* (sec) {
+        const end = vm.now() + (60 / vm.fps) * sec * 1000;
+        yield;
+        while (vm.now() < end) yield;
+    };
+    const killEntity = (e) => {
+        const list = e.target.threads;
+        for (let i = 0; i < list.length; i++) if (list[i].e === e) list[i].done = true;
+    };
+    O.stopAll = () => { for (const t of vm.targets) vm.clearThreads(t); };
+    O.stopEntity = (e) => killEntity(e);
+    O.stopTarget = (e) => vm.clearThreads(e.target);
+    O.stopOtherThreads = (e) => {
+        // Entry takes them out of the list it is walking (see the scheduler's note).
+        const list = e.target.threads;
+        const me = vm.current;
+        for (let i = 0; i < list.length; i++) {
+            const thread = list[i];
+            if (thread !== me && thread.e === e) {
+                thread.done = true;
+                list.splice(i--, 1);
+            }
+        }
+    };
+    O.stopOtherTargets = (e) => { for (const t of vm.targets) if (t !== e.target) vm.clearThreads(t); };
+    O.restart = () => { O.stopAll(); vm.pending = 'restart'; };
+    O.stopRun = () => { O.stopAll(); vm.pending = 'stop'; };
+
+    /* ------------------------------------------------------------------- clones --- */
+
+    const displayOf = (e) => vm.display.get(e.target.sceneId);
+    const layerCount = (e) => (e.brushLayer ? 1 : 0) + (e.paintLayer ? 1 : 0);
+    function removeItem(list, item) {
+        const i = list.indexOf(item);
+        if (i >= 0) list.splice(i, 1);
+    }
+    function removeLayers(e) {
+        const list = displayOf(e);
+        if (e.brushLayer) { removeItem(list, e.brushLayer); e.brushLayer = null; }
+        if (e.paintLayer) { removeItem(list, e.paintLayer); e.paintLayer = null; }
+        e.brush = null;
+        e.paint = null;
+    }
+    function removeStamps(e) {
+        if (!e.stamps.length) return;
+        const list = displayOf(e);
+        for (const s of e.stamps) removeItem(list, s);
+        e.stamps = [];
+    }
+    function destroyClone(e) {
+        if (e.removed) return;
+        e.removed = true;
+        killEntity(e);
+        removeStamps(e);
+        removeLayers(e);
+        e.dialog = null;
+        removeItem(displayOf(e), e);
+    }
+    O.createClone = (e, which) => {
+        const target = which === 'self' ? e.target : vm.targetById.get(which);
+        if (!target) return;
+        if (target.clones.length > MAX_CLONES) return;
+        const src = which === 'self' ? e : target.entity;
+        const c = new Entity(target, true);
+        c.x = src.x; c.y = src.y; c.regX = src.regX; c.regY = src.regY;
+        c.scaleX = src.scaleX; c.scaleY = src.scaleY;
+        c.scaleOriginX = src.scaleOriginX; c.scaleOriginY = src.scaleOriginY;
+        c.rotation = src.rotation; c.direction = src.direction;
+        c.width = src.width; c.height = src.height; c.visible = src.visible; c.flip = src.flip;
+        c.picture = src.picture; c.hsv = src.hsv; c.brightness = src.brightness; c.alpha = src.alpha;
+        c.text = src.text; c.colour = src.colour; c.bgColor = src.bgColor; c.fontSize = src.fontSize;
+        c.fontFamily = src.fontFamily; c.fontBold = src.fontBold; c.fontItalic = src.fontItalic;
+        c.underLine = src.underLine; c.strike = src.strike; c.textAlign = src.textAlign; c.lineBreak = src.lineBreak;
+        vm.raiseOn(c, 'clone');
+        const v = src.v;
+        const copy = new Array(v.length);
+        // Entry makes the clone's variables anew from the values (see madeValue): "" becomes 0, "12" becomes 12
+        for (let i = 0; i < v.length; i++) {
+            const x = v[i];
+            copy[i] = typeof x === 'number' ? x : Array.isArray(x) ? x.slice() : vm.tessvm ? x : madeValue(x);
+        }
+        c.v = copy;
+        target.clones.push(c);
+        const list = displayOf(src);
+        let index = list.indexOf(src) - layerCount(src) - src.stamps.length;
+        if (index < 0) index = 0;
+        list.splice(index, 0, c);
+        if (src.brush) {
+            const b = src.brush;
+            c.brush = { r: b.r, g: b.g, b: b.b, opacity: b.opacity, thickness: b.thickness, stop: b.stop, has: false, x: 0, y: 0, last: -1 };
+            c.brushLayer = new PenLayer(c, 'brush');
+            list.splice(list.indexOf(c), 0, c.brushLayer);
+        }
+    };
+    O.deleteClone = (e) => {
+        removeItem(e.target.clones, e);
+        destroyClone(e);
+    };
+    O.removeAllClones = (e) => {
+        const clones = e.target.clones;
+        e.target.clones = [];
+        for (const c of clones) destroyClone(c);
+        if (e.removed) throw STOP;
+    };
+
+    /* ------------------------------------------------------- messages and scenes --- */
+
+    O.cast = (id) => { if (vm.messageIds.has(id)) vm.castQueue.push(id); };
+    O.castWait = function* (id) {
+        if (!vm.messageIds.has(id)) return;
+        const started = vm.raise('message', id);
+        yield;
+        for (;;) {
+            let busy = false;
+            for (let i = 0; i < started.length; i++) if (!started[i].done) { busy = true; break; }
+            if (!busy) return;
+            yield;
+        }
+    };
+    O.raise = (id) => { if (vm.messageIds.has(id)) vm.raise('message', id); return ''; };
+
+    function leaveScene() {
+        // Entry puts the entities of the scene back to how the run started and drops what runs on them.
+        const old = vm.sceneTargets;
+        const list = vm.displayList;
+        for (const target of old) {
+            vm.clearThreads(target);
+            for (const c of target.clones) destroyClone(c);
+            target.clones = [];
+            const was = target.entity;
+            removeStamps(was);
+            removeLayers(was);
+            const e = target.makeMain();
+            e.v = was.v;
+            const at = list.indexOf(was);
+            if (at >= 0) list[at] = e;
+            target.entity = e;
+            vm.mains[target.index] = e;
+            host.measureText?.(e);
+        }
+        if (vm.askToken) { vm.askToken = null; host.hideAsk?.(); }
+    }
+    function selectScene(id) {
+        leaveScene();
+        if (vm.sceneId !== id) vm.setScene(id);
+        vm.raise('scene');
+    }
+    O.startScene = (id) => {
+        if (!vm.scenes.some((s) => s.id === id)) return false;
+        selectScene(id);
+        return true;
+    };
+    O.neighborScene = (which) => {
+        const index = vm.scenes.findIndex((s) => s.id === vm.sceneId);
+        const next = which === 'next' ? index + 1 : index - 1;
+        if (next < 0 || next >= vm.scenes.length || (which !== 'next' && index <= 0)) return false;
+        selectScene(vm.scenes[next].id);
+        return true;
+    };
+    O.entityOf = (id) => vm.targetById.get(id)?.entity ?? null;
+
+    /* --------------------------------------------------------- variables, asking --- */
+
+    O.showVar = (e, id, visible) => {
+        const m = vm.monitorById.get(id);
+        if (m && m.visible !== visible) { m.visible = visible; vm.monitorVersion++; }
+    };
+    O.cloud = (id) => { host.cloudChanged?.(id); };
+    O.ask = function* (e, message) {
+        if (!message) throw new Error('message can not be empty');
+        const previous = vm.askOwner;
+        if (previous && previous !== e && previous.dialog?.mode === 'ask') previous.dialog = null;
+        const token = { done: false };
+        vm.askToken = token;
+        vm.askOwner = e;
+        e.dialog = { text: String(rounded(message)), mode: 'ask' };
+        host.showAsk?.(e, e.dialog.text);
+        if (host.answer) {
+            const given = host.answer(e.dialog.text);
+            if (given !== undefined) vm.submitAnswer(String(given));
+        }
+        do { yield; } while (!token.done && vm.askToken === token);
+        if (e.dialog?.mode === 'ask') e.dialog = null;
+    };
+    O.answer = () => vm.answerValue;
+    O.showAnswer = (visible) => {
+        const m = vm.answerMonitor;
+        if (m && m.visible !== visible) { m.visible = visible; vm.monitorVersion++; }
+    };
+
+    /* ------------------------------------------------------------------- moving --- */
+
+    const pen = (e) => {
+        const b = e.brush;
+        if (b !== null && !b.stop) lineTo(e, b);
+        const p = e.paint;
+        if (p !== null && !p.stop) fillTo(e, p);
+    };
+    O.moveDirection = (e, v) => {
+        const rad = ((e.rotation + e.direction - 90) / 180) * Math.PI;
+        e.x += v * Math.cos(rad);
+        e.y -= v * Math.sin(rad);
+        if (e.brush !== null || e.paint !== null) pen(e);
+    };
+    O.moveX = (e, v) => { e.x += v; if (e.brush !== null || e.paint !== null) pen(e); };
+    O.moveY = (e, v) => { e.y += v; if (e.brush !== null || e.paint !== null) pen(e); };
+    O.moveToAngle = (e, v, angle) => {
+        const rad = ((angle - 90) / 180) * Math.PI;
+        e.x += v * Math.cos(rad);
+        e.y -= v * Math.sin(rad);
+        if (e.brush !== null || e.paint !== null) pen(e);
+    };
+    O.locateX = (e, v) => { e.x = v; if (e.brush !== null || e.paint !== null) pen(e); };
+    O.locateY = (e, v) => { e.y = v; if (e.brush !== null || e.paint !== null) pen(e); };
+    O.locateXY = (e, x, y) => { e.x = x; e.y = y; if (e.brush !== null || e.paint !== null) pen(e); };
+    const pointOf = (id) => {
+        if (id === 'mouse') return vm.mouse;
+        return vm.targetById.get(id)?.entity ?? null;
+    };
+    O.locateTo = (e, id) => {
+        const p = pointOf(id);
+        if (!p) return;
+        e.x = Number(p.x);
+        e.y = Number(p.y);
+        pen(e);
+    };
+    O.moveXYTime = function* (e, sec, dx, dy) {
+        let n = Math.max(Math.floor(sec * fps()), 1);
+        const sx = dx / n;
+        const sy = dy / n;
+        if (n === 1) { e.x += sx; e.y += sy; pen(e); return; }
+        while (n !== 0) { e.x += sx; e.y += sy; n--; pen(e); yield; }
+    };
+    O.locateXYTime = function* (e, sec, x, y) {
+        let n = Math.max(Math.floor(sec * fps()), 1);
+        const step = () => {
+            e.x += (x - e.x) / n;
+            e.y += (y - e.y) / n;
+            n--;
+            pen(e);
+        };
+        if (n === 1) { step(); return; }
+        while (n !== 0) { step(); yield; }
+    };
+    O.locateObjectTime = function* (e, sec, id) {
+        const p = pointOf(id);
+        if (!p) return;
+        let n = Math.floor(sec * fps());
+        if (n === 0) { e.x = Number(p.x); e.y = Number(p.y); pen(e); return; }
+        const sx = (p.x - e.x) / n;
+        const sy = (p.y - e.y) / n;
+        while (n !== 0) { e.x += sx; e.y += sy; n--; pen(e); yield; }
+    };
+    O.rotateByTime = function* (e, sec, angle) {
+        let n = Math.max(Math.floor(sec * fps()), 1);
+        const d = angle / n;
+        if (n === 1) { e.setRotation(e.rotation + d); return; }
+        while (n !== 0) { e.setRotation(e.rotation + d); n--; yield; }
+    };
+    O.directionByTime = function* (e, sec, angle) {
+        let n = Math.max(Math.floor(sec * fps()), 1);
+        const d = angle / n;
+        if (n === 1) { e.setDirection(e.direction + d); return; }
+        while (n !== 0) { e.setDirection(e.direction + d); n--; yield; }
+    };
+    O.setRotation = (e, v) => e.setRotation(v);
+    O.setDirection = (e, v) => e.setDirection(v);
+    O.seeAngleObject = (e, id) => {
+        if (e.target.id === id) return;
+        const p = pointOf(id);
+        if (!p) return;
+        const dx = p.x - e.x;
+        const dy = p.y - e.y;
+        let value;
+        if (dx === 0 && dy === 0) value = e.direction + e.rotation;
+        else if (dx >= 0) value = (-Math.atan(dy / dx) / Math.PI) * 180 + 90;
+        else value = (-Math.atan(dy / dx) / Math.PI) * 180 + 270;
+        if (e.target.rotateMethod === 'free') e.setRotation(e.rotation + value - (e.direction + e.rotation));
+        else e.setDirection(value);
+    };
+    O.bounceWall = (e) => {
+        const free = e.target.rotateMethod === 'free';
+        let angle;
+        if (free) {
+            angle = (e.rotation + e.direction) % 360;
+            if (angle < 0) angle += 360;
+        } else angle = e.direction;
+        const check = (wall, flag, turn) => {
+            const skip = e.collision === flag;
+            let hit = C.touchesWall(e, wall, 0);
+            if (!hit && skip) e.collision = 0;
+            if (hit && skip) hit = false;
+            if (hit) {
+                if (free) e.setRotation(-e.rotation - e.direction * 2 + turn);
+                else e.setDirection(-e.direction + (turn || 360));
+                e.collision = flag;
+            }
+            return hit;
+        };
+        // flags: 1 up, 2 right, 3 left, 4 down
+        if ((angle < 90 && angle >= 0) || (angle < 360 && angle >= 270)) {
+            if (!check('wall_up', 1, 180)) check('wall_down', 4, 180);
+        } else if (angle < 270 && angle >= 90) {
+            if (!check('wall_down', 4, 180)) check('wall_up', 1, 180);
+        }
+        if (angle < 360 && angle >= 180) {
+            if (!check('wall_left', 3, 0)) check('wall_right', 2, 0);
+        } else if (angle < 180 && angle >= 0) {
+            if (!check('wall_right', 2, 0)) check('wall_left', 3, 0);
+        }
+    };
+
+    /* -------------------------------------------------------------------- looks --- */
+
+    O.setVisible = (e, visible) => { e.visible = visible; };
+    O.dialog = (e, message, mode) => { e.dialog = { text: dialogText(message), mode: mode === 'think' ? 'think' : 'speak' }; };
+    O.dialogTime = function* (e, message, sec, mode) {
+        const dialog = { text: dialogText(message), mode: mode === 'think' ? 'think' : 'speak' };
+        e.dialog = dialog;
+        const end = vm.now() + sec * 1000;
+        do { yield; } while (vm.now() < end);
+        if (e.dialog) e.dialog = null;
+    };
+    O.removeDialog = (e) => { e.dialog = null; };
+    O.setPicture = (e, value) => {
+        if (e.type !== 'sprite') return;
+        e.setImage(e.target.getPicture(value));
+    };
+    O.nextPicture = (e, which) => {
+        if (e.type !== 'sprite') return;
+        const pictures = e.target.pictures;
+        const n = pictures.length;
+        if (!n) return;
+        const index = pictures.indexOf(e.picture);
+        if (which !== 'prev') e.setImage(pictures[index === n - 1 ? 0 : index + 1]);
+        else e.setImage(pictures[index === 0 ? n - 1 : index - 1] ?? pictures[n - 1]);
+    };
+    const applyEffect = (e) => {
+        e.brightness = clamp(e.brightness, -100, 100);
+        e.alpha = clamp(e.alpha, 0, 1);
+    };
+    O.addEffect = (e, effect, v) => {
+        if (effect === 'color') e.hsv = v + e.hsv;
+        else if (effect === 'brightness') e.brightness = v + e.brightness;
+        else if (effect === 'transparency') e.alpha -= v / 100;
+        applyEffect(e);
+    };
+    O.setEffect = (e, effect, v) => {
+        if (effect === 'color') e.hsv = v;
+        else if (effect === 'brightness') e.brightness = v;
+        else if (effect === 'transparency') e.alpha = 1 - v / 100;
+        applyEffect(e);
+    };
+    O.resetEffects = (e) => {
+        if (e.type !== 'sprite') return;
+        e.hsv = 0;
+        e.brightness = 0;
+        e.alpha = 1;
+    };
+    O.getSize = (e) => e.getSize();
+    O.setSize = (e, v) => e.setSize(v);
+    O.stretchSize = (e, dimension, v) => {
+        const size = e.getSize();
+        const scale = Math.max(1, size + v) / size;
+        if (dimension === 'WIDTH') e.scaleX *= scale;
+        else e.scaleY *= scale;
+    };
+    O.resetSize = (e) => { e.scaleX = e.scaleOriginX; e.scaleY = e.scaleOriginY; };
+    O.setScalePercent = (e, v) => {
+        const s = Math.max(v, 1) / 100;
+        e.scaleX = (e.scaleX < 0 ? -1 : 1) * Math.abs(e.scaleOriginX) * s;
+        e.scaleY = (e.scaleY < 0 ? -1 : 1) * Math.abs(e.scaleOriginY) * s;
+    };
+    O.changeScalePercent = (e, v) => {
+        const now = e.scaleOriginX ? Math.abs(e.scaleX / e.scaleOriginX) * 100 : 100;
+        O.setScalePercent(e, now + v);
+    };
+    O.flip = (e, axis) => {
+        if (axis === 'y') e.scaleY = -e.scaleY;
+        else e.scaleX = -e.scaleX;
+    };
+    O.changeIndex = (e, where) => {
+        const list = displayOf(e);
+        const current = list.indexOf(e);
+        if (current < 0) return;
+        const max = list.length - 1;
+        let target = current;
+        const offset = 1 + layerCount(e);
+        switch (where) {
+            case 'FRONT': target = max; break;
+            case 'FORWARD': {
+                if (current === max) break;
+                const front = list[current + 1].owner;
+                target += offset + front.stamps.length;
+                break;
+            }
+            case 'BACKWARD': {
+                const back = list[target - offset + e.stamps.length];
+                if (!back) { target = 0; break; }
+                target -= offset + back.owner.stamps.length;
+                break;
+            }
+            case 'BACK': target = 0; break;
+            default: return;
+        }
+        if (target === current) return;
+        list.splice(current, 1);
+        list.splice(clamp(target, 0, list.length), 0, e);
+    };
+
+    /* --------------------------------------------------------------- text boxes --- */
+
+    const textChanged = (e) => { e.textVersion++; host.measureText?.(e); };
+    O.setText = (e, text) => { e.text = String(rounded(text)); textChanged(e); };
+    O.appendText = (e, text) => { e.text = `${e.text}${rounded(text)}`; textChanged(e); };
+    O.prependText = (e, text) => { e.text = `${rounded(text)}${e.text}`; textChanged(e); };
+    O.textEffect = (e, effect, mode) => {
+        const on = mode === 'on';
+        if (effect === 'strike') e.strike = on;
+        else if (effect === 'underLine') e.underLine = on;
+        else if (effect === 'fontItalic') e.fontItalic = on;
+        else if (effect === 'fontBold') e.fontBold = on;
+        textChanged(e);
+    };
+    O.textFont = (e, family) => { e.fontFamily = String(family); textChanged(e); };
+    const colorText = (c) => (c && c[0] !== '#' && /^[0-9a-f]{3,8}$/i.test(c) ? `#${c}` : c);
+    O.textColor = (e, c) => { e.colour = colorText(c); textChanged(e); };
+    O.textBgColor = (e, c) => { e.bgColor = colorText(c); textChanged(e); };
+    O.readText = (e, id) => {
+        const t = id === 'self' ? e : vm.targetById.get(id)?.entity;
+        return t ? String(t.text).replace(/\n/g, ' ') : '';
+    };
+
+    /* -------------------------------------------------------------------- sound --- */
+
+    const soundOf = (e, id) => e.target.getSound(id);
+    const durationMs = (ms) => {
+        const end = vm.now() + ms;
+        return function* () { do { yield; } while (vm.now() < end); };
+    };
+    O.playSound = (e, id, from, seconds) => {
+        const s = soundOf(e, id);
+        if (s) host.playSound?.(s, { owner: e, start: 0, duration: seconds > 0 ? seconds : 0 });
+    };
+    O.playSoundRange = (e, id, a, b) => {
+        const s = soundOf(e, id);
+        if (!s) return;
+        const start = Math.max(Math.min(a, b), 0);
+        host.playSound?.(s, { owner: e, start, duration: Math.max(Math.max(a, b) - start, 0) });
+    };
+    O.playSoundWait = function* (e, id, from, seconds) {
+        const s = soundOf(e, id);
+        if (!s) { yield; return; }
+        host.playSound?.(s, { owner: e, start: 0, duration: seconds > 0 ? seconds : 0 });
+        yield* durationMs(seconds > 0 ? seconds * 1000 : Math.floor((s.duration * 1000) / vm.speed))();
+    };
+    O.playSoundRangeWait = function* (e, id, a, b) {
+        const s = soundOf(e, id);
+        if (!s) { yield; return; }
+        const start = Math.max(Math.min(a, b), 0);
+        const length = Math.max(Math.max(a, b) - start, 0);
+        host.playSound?.(s, { owner: e, start, duration: length });
+        yield* durationMs((length * 1000) / vm.speed)();
+    };
+    O.volume = () => vm.volume * 100;
+    O.setVolume = (v) => { vm.volume = clamp(v / 100, 0, 1); host.setVolume?.(vm.volume); };
+    O.changeVolume = (v) => O.setVolume(vm.volume * 100 + v);
+    O.speed = () => vm.speed;
+    O.setSpeed = (v) => { vm.speed = clamp(v, 0.5, 2); host.setSpeed?.(vm.speed); };
+    O.changeSpeed = (v) => O.setSpeed(vm.speed + v);
+    O.stopSounds = (e, which) => host.stopSounds?.(which === 'thisOnly' ? { only: e } : which === 'other_objects' ? { except: e } : undefined);
+    O.playBgm = (e, id) => { const s = soundOf(e, id); if (s) host.playBgm?.(s); };
+    O.stopBgm = () => host.stopBgm?.();
+    O.soundDuration = (e, id) => soundOf(e, id)?.duration ?? 0;
+
+    /* ---------------------------------------------------------------------- pen --- */
+
+    function packColor(s) {
+        const a = Math.round(clamp(1 - s.opacity / 100, 0, 1) * 255);
+        return ((a << 24) | (s.b << 16) | (s.g << 8) | s.r) >>> 0;
+    }
+    function insertLayer(e, kind) {
+        const layer = new PenLayer(e, kind);
+        const list = displayOf(e);
+        const at = list.indexOf(e);
+        list.splice(at < 0 ? list.length : at, 0, layer);
+        return layer;
+    }
+    function basicBrush(e) {
+        e.brush = { r: 255, g: 0, b: 0, opacity: 0, thickness: 1, stop: false, has: false, x: 0, y: 0, last: -1 };
+        e.brushLayer = insertLayer(e, 'brush');
+    }
+    function basicPaint(e) {
+        e.paint = { r: 255, g: 0, b: 0, opacity: 0, stop: false, filling: true, pts: null, start: 0 };
+        e.paintLayer = insertLayer(e, 'paint');
+    }
+    const moveTo = (e, b) => { b.has = true; b.x = e.x; b.y = e.y; b.last = -1; };
+    function lineTo(e, b) {
+        const x = e.x;
+        const y = e.y;
+        if (!b.has) { b.has = true; b.x = x; b.y = y; b.last = -1; return; }
+        const x0 = b.x;
+        const y0 = b.y;
+        if (x0 === x && y0 === y) return;
+        const layer = e.brushLayer;
+        if ((layer.count + 1) * 40 > layer.buffer.byteLength) layer.grow();
+        const f = layer.f;
+        const o = layer.count * 10;
+        f[o] = x0; f[o + 1] = y0; f[o + 2] = x; f[o + 3] = y;
+        f[o + 6] = x; f[o + 7] = y;
+        if (b.last >= 0) {
+            const q = b.last * 10;
+            f[o + 4] = f[q]; f[o + 5] = f[q + 1];
+            f[q + 6] = x; f[q + 7] = y;
+        } else { f[o + 4] = x0; f[o + 5] = y0; }
+        f[o + 8] = b.thickness;
+        layer.u[o + 9] = packColor(b);
+        b.last = layer.count++;
+        b.x = x;
+        b.y = y;
+    }
+    function closeFill(e, p) {
+        const pts = p.pts;
+        p.pts = null;
+        if (!pts || pts.length <= 6 || isConvex(pts)) return;
+        const tris = triangulate(pts);
+        if (!tris) return;
+        const layer = e.paintLayer;
+        const f = layer.f;
+        for (let t = 0; t < tris.length / 3; t++) {
+            const o = (p.start + t) * 7;
+            for (let k = 0; k < 3; k++) {
+                f[o + 2 * k] = pts[2 * tris[3 * t + k]];
+                f[o + 2 * k + 1] = pts[2 * tris[3 * t + k] + 1];
+            }
+        }
+        layer.epoch++;
+    }
+    function fillFrom(e, p) {
+        closeFill(e, p);
+        p.pts = [e.x, e.y];
+        p.start = e.paintLayer.count;
+    }
+    function fillTo(e, p) {
+        if (!p.filling) return;
+        const pts = p.pts;
+        if (!pts) { p.pts = [e.x, e.y]; p.start = e.paintLayer.count; return; }
+        const x = e.x;
+        const y = e.y;
+        const n = pts.length;
+        if (pts[n - 2] === x && pts[n - 1] === y) return;
+        pts.push(x, y);
+        if (n < 4) return;
+        const layer = e.paintLayer;
+        if ((layer.count + 1) * 28 > layer.buffer.byteLength) layer.grow();
+        const f = layer.f;
+        const o = layer.count * 7;
+        f[o] = pts[0]; f[o + 1] = pts[1];
+        f[o + 2] = pts[n - 2]; f[o + 3] = pts[n - 1];
+        f[o + 4] = x; f[o + 5] = y;
+        layer.u[o + 6] = packColor(p);
+        layer.count++;
+    }
+    const needBrush = (e) => { if (!e.brush) { basicBrush(e); e.brush.stop = true; } return e.brush; };
+    const needPaint = (e) => { if (!e.paint) { basicPaint(e); e.paint.stop = true; e.paint.filling = true; } return e.paint; };
+    const restyle = (e, b) => moveTo(e, b);
+    const refill = (e, p) => { p.filling = true; fillFrom(e, p); };
+
+    O.startDrawing = (e) => {
+        if (e.brush) e.brush.stop = false;
+        else basicBrush(e);
+        moveTo(e, e.brush);
+    };
+    O.stopDrawing = (e) => { if (e.brush) e.brush.stop = true; };
+    O.startFill = (e) => {
+        if (e.paint) { e.paint.stop = false; e.paint.filling = true; }
+        else basicPaint(e);
+        fillFrom(e, e.paint);
+    };
+    O.stopFill = (e) => {
+        const p = e.paint;
+        if (!p) return;
+        closeFill(e, p);
+        p.filling = false;
+        p.stop = true;
+    };
+    const setRgb = (s, rgb) => { s.r = rgb.r; s.g = rgb.g; s.b = rgb.b; };
+    O.setPenColor = (e, colour) => {
+        const b = needBrush(e);
+        setRgb(b, hex2rgb(colour));
+        restyle(e, b);
+    };
+    const randomRgb = () => ({ r: Math.floor(vm.random() * 256), g: Math.floor(vm.random() * 256), b: Math.floor(vm.random() * 256) });
+    O.setRandomPenColor = (e) => {
+        const b = needBrush(e);
+        setRgb(b, randomRgb());
+        restyle(e, b);
+        const p = needPaint(e);
+        setRgb(p, randomRgb());
+        refill(e, p);
+    };
+    O.setFillColor = (e, colour) => {
+        const p = needPaint(e);
+        setRgb(p, hex2rgb(colour));
+        refill(e, p);
+    };
+    O.changeThickness = (e, v) => {
+        const b = needBrush(e);
+        b.thickness += v;
+        if (b.thickness < 1) b.thickness = 1;
+        restyle(e, b);
+    };
+    O.setThickness = (e, v) => {
+        const b = needBrush(e);
+        b.thickness = v;
+        restyle(e, b);
+    };
+    O.changePenOpacity = (e, v) => {
+        const b = needBrush(e);
+        const p = needPaint(e);
+        b.opacity = clamp(b.opacity + v, 0, 100);
+        restyle(e, b);
+        p.opacity = clamp(p.opacity + v, 0, 100);
+        refill(e, p);
+    };
+    O.setPenOpacity = (e, v) => {
+        const b = needBrush(e);
+        const opacity = clamp(v, 0, 100);
+        b.opacity = opacity;
+        restyle(e, b);
+        const p = needPaint(e);
+        p.opacity = opacity;
+        refill(e, p);
+    };
+    O.eraseAll = (e) => {
+        if (e.brush) {
+            // The cleared stroke has no current point: the next move only sets it.
+            e.brushLayer.clear();
+            e.brush.has = false;
+            e.brush.last = -1;
+        }
+        if (e.paint) {
+            e.paintLayer.clear();
+            e.paint.pts = null;
+            e.paint.filling = false;
+        }
+        removeStamps(e);
+    };
+    O.stamp = (e) => {
+        const s = {
+            kind: 'stamp', owner: e, type: e.type, target: e.target, visible: true, removed: false,
+            x: e.x, y: e.y, regX: e.regX, regY: e.regY, scaleX: e.scaleX, scaleY: e.scaleY, rotation: e.rotation,
+            width: e.width, height: e.height, picture: e.picture, hsv: e.hsv, brightness: e.brightness, alpha: e.alpha,
+            text: e.text, colour: e.colour, bgColor: e.bgColor, fontSize: e.fontSize, fontFamily: e.fontFamily,
+            fontBold: e.fontBold, fontItalic: e.fontItalic, underLine: e.underLine, strike: e.strike,
+            textAlign: e.textAlign, lineBreak: e.lineBreak, textVersion: e.textVersion,
+        };
+        const list = displayOf(e);
+        const at = list.indexOf(e);
+        list.splice(at < 0 ? list.length : at, 0, s);
+        e.stamps.push(s);
+    };
+
+    /* ------------------------------------------------------------ sensing, time --- */
+
+    O.isClicked = () => vm.mouse.down;
+    O.isObjectClicked = (e) => vm.mouse.clicked === e;
+    O.isKeyPressed = (key) => vm.keys.has(Number(key));
+    O.mouseX = () => vm.mouse.x;
+    O.mouseY = () => vm.mouse.y;
+    O.touching = (e, id) => {
+        if (!e.visible) return false;
+        if (typeof id === 'string' && id.indexOf('wall') >= 0) return C.touchesWall(e, id, 0.2);
+        if (id === 'mouse') return C.hitsPoint(e, vm.mouse.x, vm.mouse.y);
+        const target = vm.targetById.get(id);
+        if (!target) return false;
+        const main = target.entity;
+        const clones = target.clones;
+        if (main.type === 'textBox' || e.type === 'textBox') {
+            if (C.boxesOverlap(e, main)) return true;
+            for (let i = 0; i < clones.length; i++) if (clones[i].visible && C.boxesOverlap(e, clones[i])) return true;
+            return false;
+        }
+        if (main.visible && C.touchesEntity(e, main, 0.2)) return true;
+        for (let i = 0; i < clones.length; i++) if (clones[i].visible && C.touchesEntity(e, clones[i], 0.2)) return true;
+        return false;
+    };
+    O.objProp = (e, id, prop) => {
+        const t = id === 'self' ? e : vm.targetById.get(id)?.entity;
+        if (!t) return 0;
+        switch (prop) {
+            case 'x': return t.x;
+            case 'y': return t.y;
+            case 'rotation': return t.rotation;
+            case 'direction': return t.direction;
+            case 'picture_index': return t.target.pictures.indexOf(t.picture) + 1;
+            case 'size': return Number(t.getSize().toFixed(1));
+            case 'picture_name': return t.picture?.name ?? '';
+            default: return 0;
+        }
+    };
+    O.distanceTo = (e, id) => {
+        const p = pointOf(id);
+        if (!p) return 0;
+        return Math.sqrt(Math.pow(e.x - p.x, 2) + Math.pow(e.y - p.y, 2));
+    };
+    O.timerValue = () => {
+        const t = vm.timer;
+        if (t.init && !t.paused) t.value = Math.max((vm.now() - t.start - t.pausedTime) / 1000, 0);
+        return t.value;
+    };
+    O.timerAction = (action) => {
+        const t = vm.timer;
+        const now = vm.now();
+        if (action === 'START') {
+            if (!t.init) { t.start = now; t.init = true; t.paused = false; t.pausedTime = 0; }
+            else if (t.paused) {
+                if (t.pauseStart) t.pausedTime += now - t.pauseStart;
+                t.pauseStart = 0;
+                t.paused = false;
+            }
+        } else if (action === 'STOP') {
+            if (t.init && !t.paused) { O.timerValue(); t.paused = true; t.pauseStart = now; }
+        } else if (action === 'RESET') {
+            if (!t.init) return;
+            t.pauseStart = 0;
+            t.value = 0;
+            t.pausedTime = 0;
+            t.start = now;
+            if (t.paused) { t.init = false; t.start = 0; }
+        }
+    };
+    O.showTimer = (visible) => {
+        const m = vm.timerMonitor;
+        if (m && m.visible !== visible) { m.visible = visible; vm.monitorVersion++; }
+    };
+    // tessvm shows an id the way the site shows someone else's ("ab****"), and "guest" when nobody is signed in
+    const masked = (id) => id.slice(0, 2) + '*'.repeat(Math.max(0, id.length - 2));
+    O.userId = () => {
+        const id = host.userId?.();
+        if (!vm.tessvm) return id ?? ' ';
+        return id ? masked(String(id)) : 'guest';
+    };
+    O.nickname = () => host.nickname?.() ?? (vm.tessvm ? 'guest' : ' ');
+    O.isBoost = () => true;
+    O.isDevice = (type) => (host.deviceType?.() ?? 'desktop') === type;
+    O.isTouch = () => host.touchSupported?.() ?? false;
+
+    /* -------------------------------------------------------- speech, translate --- */
+
+    O.speak = (e, text) => { host.speak?.(e, text); };
+    O.speakWait = function* (e, text) {
+        const done = host.speak?.(e, text);
+        yield;
+        if (done && typeof done.then === 'function') {
+            let finished = false;
+            done.then(() => { finished = true; }, () => { finished = true; });
+            while (!finished) yield;
+        }
+    };
+    O.setVoice = (e, speaker, speed, pitch) => { e.voice = { speaker, speed, pitch, volume: 1 }; };
+    const awaited = function* (promise, fallback) {
+        if (!promise || typeof promise.then !== 'function') return promise ?? fallback;
+        let state = 0;
+        let value = fallback;
+        promise.then((v) => { value = v; state = 1; }, () => { state = 1; });
+        while (state === 0) yield;
+        return value;
+    };
+    O.translate = function* (from, text, to) { return yield* awaited(host.translate?.(from, text, to), text); };
+    O.detectLanguage = function* (text) { return yield* awaited(host.detectLanguage?.(text), 'ko'); };
+
+    Object.assign(O, makeTableOps(vm));
+    return O;
+}

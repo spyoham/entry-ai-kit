@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>엔트리 AI 키트 미리보기</title>
+<style>
+  html, body { margin: 0; background: #12151c; color: #e8eaf0; font-family: "Nanum Gothic", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif; }
+  main { max-width: 1100px; margin: 0 auto; padding: 16px; }
+  header { display: flex; align-items: baseline; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
+  h1 { font-size: 18px; margin: 0; }
+  header span { color: #9aa3b5; font-size: 13px; }
+  #drop { border: 2px dashed #3a4152; border-radius: 10px; padding: 40px 16px; text-align: center; color: #9aa3b5; cursor: pointer; }
+  #drop.over { border-color: #4f80ff; color: #fff; }
+  #drop b { color: #e8eaf0; }
+  #player { margin-top: 12px; }
+  #note, footer { margin-top: 10px; color: #9aa3b5; font-size: 12px; line-height: 1.6; }
+  #fail { white-space: pre-wrap; color: #ffb4a8; background: #2a1a1a; border-radius: 8px; padding: 12px; margin-top: 12px; font-family: Consolas, monospace; font-size: 13px; }
+  input[type=file] { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>엔트리 AI 키트 미리보기</h1>
+    <span id="name">작품 파일(.ent)을 열면 여기서 바로 실행합니다</span>
+  </header>
+  <div id="drop"><b>.ent 파일</b>을 여기에 끌어다 놓거나 눌러서 고르세요</div>
+  <input type="file" id="file" accept=".ent">
+  <div id="fail" hidden></div>
+  <div id="player" hidden></div>
+  <div id="note">
+    소스를 고친 뒤에는 이 페이지를 새로 고치면 다시 빌드해서 엽니다. 여기서 잘 돌면 <b>out/</b> 폴더의 .ent 파일을 엔트리 만들기 화면의 "오프라인 작품 불러오기"로 엽니다.
+    엔트리 사이트는 이 실행기보다 훨씬 느리므로 무거운 작품은 사이트에서도 꼭 돌려 봅니다.
+  </div>
+  <footer>엔트리 AI 키트 · 만든이 코딩재미있어</footer>
+</main>
+<script type="module">
+import { Player } from './runner/player.js';
+import { readEnt, findAsset } from './runner/ent.js';
+
+const params = new URLSearchParams(location.search);
+const drop = document.getElementById('drop');
+const input = document.getElementById('file');
+const holder = document.getElementById('player');
+const title = document.getElementById('name');
+const fail = document.getElementById('fail');
+const TYPES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', svg: 'image/svg+xml', bmp: 'image/bmp', webp: 'image/webp',
+    mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg' };
+let player = null;
+
+async function open(file) {
+    title.textContent = `${file.name} 여는 중…`;
+    try {
+        const { project, files } = await readEnt(new Uint8Array(await file.arrayBuffer()));
+        const resolve = (asset, kind) => {
+            const hit = findAsset(files, asset, kind);
+            if (!hit) return null;
+            const ext = (hit.path.match(/\.(\w+)$/) ?? [, ''])[1].toLowerCase();
+            return new Blob([hit.bytes], { type: TYPES[ext] ?? '' });
+        };
+        holder.hidden = false;
+        drop.hidden = true;
+        player ??= new Player(holder, { mode: 'entry', turbo: params.has('turbo'), tessvm: params.get('tessvm') ?? 'auto' });
+        window.player = player;
+        await player.load(project, resolve);
+        title.textContent = project.name || file.name;
+        document.title = `${project.name || file.name} · 엔트리 AI 키트`;
+    } catch (err) {
+        title.textContent = `열지 못했습니다: ${err.message}`;
+        console.error(err);
+    }
+}
+window.openEnt = open;
+
+drop.addEventListener('click', () => input.click());
+input.addEventListener('change', () => { if (input.files[0]) open(input.files[0]); });
+for (const type of ['dragenter', 'dragover']) document.addEventListener(type, (event) => { event.preventDefault(); drop.classList.add('over'); });
+document.addEventListener('dragleave', () => drop.classList.remove('over'));
+document.addEventListener('drop', (event) => {
+    event.preventDefault();
+    drop.classList.remove('over');
+    const file = event.dataTransfer?.files?.[0];
+    if (file) open(file);
+});
+
+// ?work=<name>: the server builds works/<name> and gives the file
+if (params.get('work')) {
+    const name = params.get('work');
+    const res = await fetch('/ent?work=' + encodeURIComponent(name));
+    if (res.ok) open(new File([await res.arrayBuffer()], name + '.ent'));
+    else { drop.hidden = true; fail.hidden = false; fail.textContent = await res.text(); title.textContent = '빌드 실패'; }
+}
+</script>
+</body>
+</html>
