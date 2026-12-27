@@ -10,8 +10,8 @@ import { checkCredit, ROOT } from './credit.mjs';
 
 const TYPES = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.html': 'text/html; charset=utf-8', '.json': 'application/json', '.css': 'text/css', '.png': 'image/png' };
 
-/** Serves tools/ (the page and the runner) and builds works on request. Listens on this computer only. */
-export function serve(port = 0) {
+/** Serves tools/ (the page and the runner) and builds works on request; files: { '/path': file } besides. Listens on this computer only. */
+export function serve(port = 0, files = {}) {
     const server = http.createServer(async (req, res) => {
         const u = new URL(req.url, 'http://x');
         try {
@@ -24,6 +24,11 @@ export function serve(port = 0) {
                     res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' });
                     res.end(e instanceof BuildError ? '빌드 실패: ' + e.message : String(e.stack || e));
                 }
+                return;
+            }
+            if (Object.hasOwn(files, u.pathname)) {
+                res.writeHead(200, { 'content-type': TYPES[path.extname(files[u.pathname])] ?? 'application/octet-stream', 'cache-control': 'no-store' });
+                res.end(fs.readFileSync(files[u.pathname]));
                 return;
             }
             const rel = decodeURIComponent(u.pathname === '/' ? '/preview.html' : u.pathname);

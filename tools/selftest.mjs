@@ -1,5 +1,5 @@
-// The kit checks itself: the language test against the values real Entry gave, the messages a
-// mistake gets, and every work under works/.
+// The kit checks itself: the language test against the values real Entry gave, random programs and the
+// parts against JavaScript, the messages a mistake gets, and every work under works/.
 //   node tools/selftest.mjs
 // Part of the Entry AI kit. Made by spyoham.
 import fs from 'node:fs';
@@ -9,6 +9,9 @@ import url from 'node:url';
 import { buildWork, BuildError } from './build.mjs';
 import { Run, loadEnt } from './check.mjs';
 import { checkCredit, ROOT } from './credit.mjs';
+import { fuzz } from './selftest/fuzz.mjs';
+import { checkParts } from './selftest/parts.mjs';
+import { mistakes, warnings } from './selftest/mistakes.mjs';
 
 checkCredit();
 let bad = 0;
@@ -30,27 +33,52 @@ const ok = (cond, what) => { console.log(`${cond ? 'ok  ' : 'FAIL'} ${what}`); i
     ok(diff.length === 0, `값 ${Object.keys(want).length}개가 실제 엔트리와 같음` + (diff.length ? '\n     ' + diff.join('\n     ') : ''));
 }
 
-// ---- 2. mistakes are told with their place
+// ---- 2. what the compiler rebuilds (return, continue, switch, && that guards ...), against JavaScript
+{
+    const r = fuzz({ programs: 120, seed: 1 });
+    ok(r.failures.length === 0, `무작위 프로그램 ${r.ran}개가 자바스크립트와 같음` + (r.failures.length ? `: ${r.failures[0].why}\n${r.failures[0].src}` : ''));
+}
+
+// ---- 3. the parts, against JavaScript
+for (const [name, problem] of await checkParts()) ok(!problem, name + (problem ? ': ' + problem : ''));
+
+// ---- waiting takes the seconds asked for, whatever the speed of the work
+{
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'entry-ai-kit-'));
+    const kit = url.pathToFileURL(path.join(ROOT, 'tools/kit.mjs')).href;
+    fs.writeFileSync(path.join(dir, 'main.js'), "let a = 0;\nlet b = 0;\nlet s = 0.5;\non('start', 'o', function () { waitSec(0.5); a = 1; waitSec(s); b = 1; });\n");
+    fs.writeFileSync(path.join(dir, 'work.mjs'), `import { sprite } from ${JSON.stringify(kit)};\nexport default { name: 'x', sources: ['main.js'], speed: 30, objects: [sprite('o')] };\n`);
+    const run = new Run(await loadEnt((await buildWork(dir, { out: path.join(dir, 'x.ent') })).file));
+    const at = {};
+    for (let i = 1; i <= 60; i++) { run.frames(1); for (const k of ['a', 'b']) if (run.get(k) && !at[k]) at[k] = i; }
+    ok(Math.abs(at.a - 15) <= 2 && Math.abs(at.b - 30) <= 3, `속도 30에서 0.5초 기다리기가 15프레임 (${at.a}, ${at.b})`);
+    fs.rmSync(dir, { recursive: true, force: true });
+}
+
+// ---- values for clones, in real Entry too (node tools/entry.mjs tools/selftest/clones)
+{
+    const dir = path.join(ROOT, 'tools/selftest/clones');
+    const run = new Run(await loadEnt((await buildWork(dir, { out: path.join(os.tmpdir(), 'entry-ai-kit-clones.ent') })).file));
+    (await import(url.pathToFileURL(path.join(dir, 'test.mjs')).href)).default(run);
+    ok(!run.failed.length && !run.errors.length, '복제본에 넘긴 값이 제자리에 감' + [...run.failed, ...run.errors].map((x) => '\n     ' + x).join(''));
+}
+
+// ---- 4. mistakes are told with their place
 {
     fs.mkdirSync(path.join(ROOT, 'out'), { recursive: true });
     const dir = fs.mkdtempSync(path.join(ROOT, 'out', '.selftest-'));
     const kit = url.pathToFileURL(path.join(ROOT, 'tools/kit.mjs')).href;
-    const work = `import { sprite } from ${JSON.stringify(kit)};\nexport default { name: 'x', sources: ['main.js'], objects: [sprite('a')] };\n`;
-    const cases = [
-        ['문법 오류', 'let x = 0;\non("start", "a", function () {\n  x = = 1;\n});\n', /main\.js:3/],
-        ['모르는 함수', 'on("start", "a", function () {\n  jump(3);\n});\n', /main\.js:2 unknown function jump/],
-        ['모르는 변수', 'on("start", "a", function () {\n  nope = 1;\n});\n', /main\.js:2 unknown variable nope/],
-        ['모르는 오브젝트', 'on("start", "b", function () {\n});\n', /main\.js:1 unknown object 'b'/],
-        ['함수 가운데의 return', 'function f(a) {\n  if (a > 1) { return 1; }\n  return 2;\n}\n', /main\.js:2 return only allowed/],
-        ['값 함수를 문장으로', 'function f(a) {\n  return a;\n}\non("start", "a", function () {\n  f(1);\n});\n', /main\.js:5 value function used as a statement/],
-    ];
-    for (const [name, src, want] of cases) {
-        fs.writeFileSync(path.join(dir, 'work.mjs'), work);
+    const work = `import { sprite, textBox, sfx } from ${JSON.stringify(kit)};\nexport default { name: 'x', sources: ['main.js'], objects: [sprite('a', { sounds: [sfx('coin')] }), textBox('t', { text: '' })] };\n`;
+    fs.writeFileSync(path.join(dir, 'work.mjs'), work);
+    const wrong = [];
+    for (const [name, src, ...wants] of [...mistakes, ...warnings]) {
         fs.writeFileSync(path.join(dir, 'main.js'), src);
+        const isWarning = warnings.some((w) => w[0] === name);
         let msg = '(빌드가 됨)';
-        try { await buildWork(dir, { out: path.join(dir, 'x.ent') }); } catch (e) { msg = e instanceof BuildError ? e.message : 'not a BuildError: ' + e.stack; }
-        ok(want.test(msg), `${name} → ${msg.split('\n')[0]}`);
+        try { const r = await buildWork(dir, { out: path.join(dir, 'x.ent') }); if (isWarning) msg = r.warnings.join('\n') || '(주의가 없음)'; } catch (e) { msg = e instanceof BuildError ? e.message : 'not a BuildError: ' + e.stack; }
+        for (const want of wants) if (!want.test(msg)) wrong.push(`${name}: ${want} 가 없음 → ${msg}`);
     }
+    ok(!wrong.length, `실수 ${mistakes.length}가지와 주의 ${warnings.length}가지를 줄 번호와 함께 알림` + wrong.map((w) => '\n     ' + w).join(''));
     // an error while the work runs: reading past the end of a list
     fs.writeFileSync(path.join(dir, 'main.js'), 'let L = [];\nlet v = 0;\non("start", "a", function () {\n  v = L[3];\n});\n');
     const b = await buildWork(dir, { out: path.join(dir, 'x.ent') });
@@ -60,7 +88,7 @@ const ok = (cond, what) => { console.log(`${cond ? 'ok  ' : 'FAIL'} ${what}`); i
     fs.rmSync(dir, { recursive: true, force: true });
 }
 
-// ---- 3. the works
+// ---- 5. the works
 for (const id of fs.readdirSync(path.join(ROOT, 'works')).sort()) {
     const dir = path.join(ROOT, 'works', id);
     if (!fs.existsSync(path.join(dir, 'work.mjs'))) continue;

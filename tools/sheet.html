@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>엔트리 AI 키트 그림</title>
+<style>
+  body { margin: 0; background: #2a2f3a; font-family: "Nanum Gothic", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif; }
+  #sheet { display: inline-grid; gap: 8px; padding: 8px; background: #2a2f3a; }
+  figure { margin: 0; }
+  figcaption { color: #fff; font-size: 13px; line-height: 20px; height: 20px; overflow: hidden; white-space: nowrap; }
+  .shot { position: relative; overflow: hidden; }
+  .shot img { display: block; width: 100%; height: 100%; }
+  #stage { position: absolute; left: -2000px; top: 0; width: 480px; height: 270px; overflow: hidden; }
+</style>
+</head>
+<body>
+<div id="sheet"></div>
+<div id="stage"><canvas id="canvas"></canvas></div>
+<script type="module">
+// Runs a work's test here, with the same clock and the same random numbers as in Node, and lays the
+// pictures it takes side by side. Part of the Entry AI kit. Made by spyoham.
+import { Run } from './run.mjs';
+import { readEnt, findAsset } from './runner/ent.js';
+import { loadAssets } from './runner/assets.js';
+import { Renderer } from './runner/render.js';
+import { Overlay, OVERLAY_CSS } from './runner/ui.js';
+import { measureTextBox } from './runner/text.js';
+
+const TYPES = { png: 'image/png', jpg: 'image/jpeg', svg: 'image/svg+xml' };
+const AUTO = [5, 60, 180, 420, 900];        // when the test takes no pictures itself
+const MOST = 9;
+
+window.runTest = async ({ test, frames, seed, all, quiet, tessvm }) => {
+    const style = document.createElement('style');
+    style.textContent = OVERLAY_CSS;
+    document.head.append(style);
+    const { project, files } = await readEnt(new Uint8Array(await (await fetch('/work.ent')).arrayBuffer()));
+    const run = new Run(project, { seed, tessvm, start: false, host: { measureText: measureTextBox } });
+    const vm = run.vm;
+    await loadAssets(vm.model, async (asset, kind) => {
+        const hit = kind === 'image' && findAsset(files, asset, kind);
+        return hit ? new Blob([hit.bytes], { type: TYPES[(hit.path.match(/\.(\w+)$/) ?? [, ''])[1].toLowerCase()] ?? '' }) : null;
+    });
+    vm.reset();
+    const stage = document.getElementById('stage');
+    const renderer = new Renderer(document.getElementById('canvas'), vm);
+    renderer.resize(960, 540);
+    const overlay = new Overlay(stage, vm);
+    overlay.setScale(1);
+    const shots = [];
+    const take = (name) => {
+        run.look(name);
+        const image = renderer.snapshot();
+        overlay.update();
+        shots.push({ name, frame: vm.frame, image, over: overlay.root.cloneNode(true) });
+    };
+    run.onShot = (name) => { if (shots.length < MOST) take(name); };
+    let testError = null;
+    let module = null;
+    if (test) { try { module = await import('/test.mjs'); } catch (e) { testError = e.message; } }
+    const own = test && !testError && /\.shot\s*\(/.test(String(module.default));
+    if (!own) run.onFrame = () => { if (AUTO.includes(vm.frame)) take(vm.frame + '프레임'); };
+    run.begin();
+    if (module) { try { await module.default(run); } catch (e) { testError = e.stack || e.message; } } else if (!testError) run.frames(frames);
+    if (!own && shots.at(-1)?.frame !== vm.frame) take('끝 ' + vm.frame + '프레임');
+
+    const sheet = document.getElementById('sheet');
+    const columns = shots.length === 1 ? 1 : shots.length <= 4 ? 2 : 3;
+    const width = shots.length === 1 ? 960 : 480;
+    sheet.style.gridTemplateColumns = `repeat(${columns}, ${width}px)`;
+    await Promise.all(shots.map(async (s, i) => {
+        const figure = document.createElement('figure');
+        const caption = document.createElement('figcaption');
+        caption.textContent = `${i + 1}. ${s.name}` + (s.name.includes('프레임') ? '' : ` (${s.frame}프레임)`);
+        const box = document.createElement('div');
+        box.className = 'shot';
+        box.style.width = width + 'px';
+        box.style.height = (width * 9) / 16 + 'px';
+        const img = new Image();
+        img.src = s.image;
+        s.over.style.transform = `scale(${width / 480})`;
+        box.append(img, s.over);
+        figure.append(caption, box);
+        sheet.append(figure);
+        await img.decode();
+    }));
+    return { shots: shots.length, summary: run.summary({ all, quiet }), unknown: [...new Set(vm.unknown.map(([t]) => t))], errors: run.errors, failed: run.failed, hints: run.hints, testError };
+};
+</script>
+</body>
+</html>

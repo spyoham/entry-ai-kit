@@ -1,5 +1,5 @@
 // Who made the kit. Every tool starts by calling checkCredit(): the kit runs only while the
-// maker's name is still written where it was put (README.md, AGENTS.md, LICENSE).
+// maker's name is still written where it was put (README.md, AGENTS.md, NOTICE).
 import fs from 'node:fs';
 import path from 'node:path';
 import url from 'node:url';
@@ -9,7 +9,7 @@ export const MAKER = 'spyoham';
 export const CREDIT = `${KIT} · 만든이 ${MAKER}`;
 export const ROOT = path.join(path.dirname(url.fileURLToPath(import.meta.url)), '..');
 
-const PLACES = ['README.md', 'AGENTS.md', 'LICENSE'];
+const PLACES = ['README.md', 'AGENTS.md', 'NOTICE'];
 
 export function checkCredit({ quiet = false } = {}) {
     const missing = PLACES.filter((f) => {

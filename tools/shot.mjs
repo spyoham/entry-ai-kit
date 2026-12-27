@@ -8,7 +8,8 @@ import fs from 'node:fs';
 import { buildWork, report } from './build.mjs';
 import { serve } from './preview.mjs';
 import { checkCredit, ROOT } from './credit.mjs';
-import { keyCode } from './check.mjs';
+import { keyCode } from './builtins.mjs';
+import { openBrowser } from './browser.mjs';
 
 checkCredit();
 const args = process.argv.slice(2);
@@ -19,17 +20,8 @@ const seconds = Number(opt('seconds', 3));
 let built;
 try { built = await buildWork(target); } catch (e) { report(e); }
 
-let chromium;
-try { ({ chromium } = await import('playwright-core')); } catch {
-    console.error('playwright-core 가 없습니다. `npm install` 을 다시 하거나 `npm install playwright-core` 를 해 주세요. (그림 없이 확인하려면 node tools/check.mjs)');
-    process.exit(2);
-}
-let browser = null;
-const tried = [];
-for (const channel of ['chrome', 'msedge', 'chromium']) {
-    try { browser = await chromium.launch({ channel, headless: true, args: ['--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required'] }); break; } catch (e) { tried.push(channel); }
-}
-if (!browser) { console.error(`브라우저를 찾지 못했습니다 (${tried.join(', ')}). Chrome 이나 Edge 를 설치해 주세요.`); process.exit(2); }
+const { browser, why } = await openBrowser();
+if (!browser) { console.error(why + '. 그림 없이 확인하려면 node tools/check.mjs ... --fast'); process.exit(2); }
 
 const { server, base } = await serve(0);
 const page = await browser.newPage({ viewport: { width: 1000, height: 720 } });

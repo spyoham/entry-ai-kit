@@ -27,6 +27,16 @@ function walk(node, fn, parent = null) {
     }
 }
 
+/** A block of code on one line, so that the lines below it keep their numbers (as it was when that would not read the same). */
+function oneLine(body) {
+    const comments = [];
+    acorn.parse(body, { ecmaVersion: 2022, sourceType: 'script', allowReturnOutsideFunction: true, onComment: comments });
+    let s = body;
+    for (const c of comments.reverse()) s = s.slice(0, c.start) + ' ' + s.slice(c.end);
+    s = s.replace(/\s*\n\s*/g, ' ');
+    try { acorn.parse(s, { ecmaVersion: 2022, sourceType: 'script' }); return s; } catch { return body; }
+}
+
 const isMacroCall = (n) => n.type === 'ExpressionStatement' && n.expression.type === 'CallExpression' &&
     n.expression.callee.type === 'Identifier' && isMacroName(n.expression.callee.name);
 
@@ -53,7 +63,7 @@ export function expandMacros(src) {
             if (left) throw new Error('macros call each other in a circle');
             // drop the definitions (from the end, so offsets hold)
             const defs = [...macros.values()].sort((a, b) => b.start - a.start);
-            for (const d of defs) src = src.slice(0, d.start) + src.slice(d.end);
+            for (const d of defs) src = src.slice(0, d.start) + '\n'.repeat(src.slice(d.start, d.end).split('\n').length - 1) + src.slice(d.end);
             return { src, count };
         }
         const m = macros.get(target.expression.callee.name);
@@ -75,7 +85,7 @@ export function expandMacros(src) {
         edits.sort((a, b) => b.start - a.start);
         let body = src.slice(m.body.start, m.body.end);     // with its braces
         for (const e of edits) body = body.slice(0, e.start - m.body.start) + sub.get(e.name) + body.slice(e.end - m.body.start);
-        src = src.slice(0, target.start) + body + src.slice(target.end);
+        src = src.slice(0, target.start) + oneLine(body) + '\n'.repeat(src.slice(target.start, target.end).split('\n').length - 1) + src.slice(target.end);
         count++;
     }
     throw new Error('macro expansion did not end');

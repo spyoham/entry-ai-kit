@@ -160,7 +160,7 @@ export function makeOps(vm) {
     O.createClone = (e, which) => {
         const target = which === 'self' ? e.target : vm.targetById.get(which);
         if (!target) return;
-        if (target.clones.length > MAX_CLONES) return;
+        if (target.clones.length > MAX_CLONES) { (vm.tooManyClones ??= new Set()).add(target.id); return; }
         const src = which === 'self' ? e : target.entity;
         const c = new Entity(target, true);
         c.x = src.x; c.y = src.y; c.regX = src.regX; c.regY = src.regY;
