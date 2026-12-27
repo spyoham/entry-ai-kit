@@ -10,9 +10,16 @@ const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 
 export class Model {
-    /** s: convex pieces { v: [[x, y, z]], f: [{ i: [3 or 4 indices], n: outward normal, c: colour, glow }] } */
+    /**
+     * s: convex pieces { v: [[x, y, z]], f: [{ i: [3 or 4 indices], n: outward normal, c: colour, glow }] };
+     * for views(...) also hi: () => the same piece finer, look: { skin, rough, shine }
+     */
     constructor(s = []) { this.s = s; }
-    map(point, normal = (n) => n) { return new Model(this.s.map((p) => ({ v: p.v.map(point), f: p.f.map((x) => ({ ...x, i: [...x.i], n: normal(x.n) })) }))); }
+    each(change, look = (l) => l) { return new Model(this.s.map((p) => ({ ...change(p), ...(p.hi && { hi: once(() => change(p.hi())) }), look: look(p.look ?? {}) }))); }
+    map(point, normal = (n) => n) {
+        const moved = (l) => Object.fromEntries(Object.entries(l).map(([k, x]) => [k, x.o ? { ...x, o: x.o.map(point) } : x]));
+        return this.each((p) => ({ v: p.v.map(point), f: p.f.map((x) => ({ ...x, i: [...x.i], n: normal(x.n) })) }), moved);
+    }
     /** moved by (x, y, z) */
     at(x = 0, y = 0, z = 0) { return this.map((p) => [p[0] + x, p[1] + y, p[2] + z]); }
     /** turned, in degrees: yaw to the right, pitch front up, roll sideways */
@@ -31,10 +38,18 @@ export class Model {
         return this.map((p) => [p[0] * x, p[1] * y, p[2] * z], (n) => { const m = [n[0] / x, n[1] / y, n[2] / z]; const l = Math.hypot(...m); return m.map((c) => c / l); });
     }
     /** all in one colour, or f(old colour, middle of the face, normal) -> colour */
-    paint(c) { return new Model(this.s.map((p) => ({ v: p.v, f: p.f.map((x) => ({ ...x, c: typeof c === 'function' ? c(x.c, middle(p.v, x), x.n) : c })) }))); }
+    paint(c) { return this.each((p) => ({ v: p.v, f: p.f.map((x) => ({ ...x, c: typeof c === 'function' ? c(x.c, middle(p.v, x), x.n) : c })) })); }
     /** gives light: no shade on it */
-    glow() { return new Model(this.s.map((p) => ({ v: p.v, f: p.f.map((x) => ({ ...x, glow: true })) }))); }
+    glow() { return this.each((p) => ({ v: p.v, f: p.f.map((x) => ({ ...x, glow: true })) })); }
+    /** views(...) only: a colour for every point, f(x, y, z) -> colour (or null: as it was), in the model's place at this moment */
+    skin(f) { return this.each((p) => p, (l) => ({ ...l, skin: { f, o: PLACE } })); }
+    /** views(...) only: an uneven surface; amount: how deep (0.1 soft, 0.5 strong), size: how big the bumps are, in units of the model */
+    rough(amount = 0.25, size = 0.08) { return this.each((p) => p, (l) => ({ ...l, rough: { amount, size, o: PLACE } })); }
+    /** views(...) only: how much it shines, 0 (cloth) to 1 (glass); without it 0.12 */
+    shine(k = 0.6) { return this.each((p) => p, (l) => ({ ...l, shine: k })); }
 }
+const PLACE = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]];
+const once = (f) => { let v; return () => (v ??= f()); };
 const middle = (v, face) => { const m = [0, 0, 0]; for (const i of face.i) for (let k = 0; k < 3; k++) m[k] += v[i][k] / face.i.length; return m; };
 
 /** faces of a convex body: every normal is turned away from its middle */
@@ -59,20 +74,35 @@ const box = (w, h, d, color) => {
     return convex(v, [{ i: [0, 1, 2, 3], c: side('bottom') }, { i: [4, 5, 6, 7], c: side('top') }, { i: [0, 1, 5, 4], c: side('back') },
         { i: [1, 2, 6, 5], c: side('right') }, { i: [2, 3, 7, 6], c: side('front') }, { i: [3, 0, 4, 7], c: side('left') }]);
 };
-/** a shape turned round the y axis: profile [[radius, y], ...] from the bottom up; color one, or one for each step */
-const lathe = (profile, color, { sides = 10, cap = true, turn = 0 } = {}) => {
+/** a shape turned round the y axis: profile [[radius, y], ...] from the bottom up; color one, or one for each step. smooth: views(...) draws a curve through the points */
+const lathe = (profile, color, { sides = 10, cap = true, turn = 0, smooth = false } = {}) => {
     const runs = [];                        // [first, last] of the profile
     const bend = (a, b, c) => (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);     // above 0: turns inward
     for (let i = 0, from = 0; i < profile.length; i++) if (i === profile.length - 1 || (i > from && bend(profile[i - 1], profile[i], profile[i + 1]) < -1e-9)) { if (i > from) runs.push([from, i]); from = i; }
-    return new Model(runs.map(([a, b]) => ring(profile.slice(a, b + 1), color, { sides, turn, from: a, all: profile.length, low: cap && a === 0, high: cap && b === profile.length - 1 })));
+    const m = new Model(runs.map(([a, b]) => ring(profile.slice(a, b + 1), color, { sides, turn, from: a, all: profile.length, low: cap && a === 0, high: cap && b === profile.length - 1 })));
+    // (few sides are meant as they are: a pyramid, a six-sided bar)
+    if (sides >= 8) m.s.forEach((p, i) => { const [a, b] = runs[i]; p.hi = once(() => ring(profile.slice(a, b + 1), color, { sides: FINE, few: sides, turn: (turn * FINE) / sides, from: a, all: profile.length, low: cap && a === 0, high: cap && b === profile.length - 1 })); });
+    if (smooth) {
+        const [line, step] = [curve(profile), 6], list = Array.isArray(color) && typeof color[0] !== 'number';
+        const c = list ? line.map((_, s) => color[Math.floor(s / step) % color.length]) : typeof color === 'function' ? (s, k) => color(Math.floor(s / step), k) : color;
+        m.s.forEach((p, i) => { p.hi = i ? () => ({ v: [], f: [] }) : once(() => ring(line, c, { sides: FINE, few: sides, turn: (turn * FINE) / sides, from: 0, all: line.length, low: cap, high: cap })); });
+    }
+    return m;
 };
-const ring = (profile, color, { sides, turn, from, all, low, high }) => {
+/** six pieces for each step of a profile, on a curve through its points (it does not go inside the axis) */
+const curve = (p) => p.flatMap((b, i) => {
+    if (i === p.length - 1) return [b];
+    const [a, c, d] = [p[i - 1] ?? b, p[i + 1], p[i + 2] ?? p[i + 1]];
+    return Array.from({ length: 6 }, (_, j) => { const t = j / 6; return [0, 1].map((k) => { const v = 0.5 * (2 * b[k] + (c[k] - a[k]) * t + (2 * a[k] - 5 * b[k] + 4 * c[k] - d[k]) * t * t + (3 * b[k] - a[k] - 3 * c[k] + d[k]) * t ** 3); return k ? v : Math.max(0, v); }); });
+});
+const FINE = 48;
+const ring = (profile, color, { sides, few = sides, turn, from, all, low, high }) => {
     const v = [], f = [], rings = [];
     for (const [r, y] of profile) {
         if (r < 1e-6) { rings.push([v.length]); v.push([0, y, 0]); continue; }
         rings.push(Array.from({ length: sides }, (_, k) => { const a = ((k + turn) / sides) * Math.PI * 2; v.push([Math.cos(a) * r, y, Math.sin(a) * r]); return v.length - 1; }));
     }
-    const col = (s, k) => { const c = Array.isArray(color) && typeof color[0] !== 'number' ? color[s % color.length] : color; return typeof c === 'function' ? c(s, k) : c; };
+    const col = (s, k) => { const c = Array.isArray(color) && typeof color[0] !== 'number' ? color[s % color.length] : color; return typeof c === 'function' ? c(s, Math.floor((k * few) / sides)) : c; };
     for (let s = 0; s + 1 < rings.length; s++) {
         const [a, b] = [rings[s], rings[s + 1]];
         const [r0, y0] = profile[s], [r1, y1] = profile[s + 1];
@@ -100,7 +130,13 @@ const ring = (profile, color, { sides, turn, from, all, low, high }) => {
 const cylinder = (r, h, color, { top = r, ...rest } = {}) => lathe([[r, 0], [top, h]], color, rest);
 const cone = (r, h, color, opts) => lathe([[r, 0], [0, h]], color, opts);
 /** its middle is at (0, 0, 0); color may be a list: one for each ring from the bottom up */
-const sphere = (r, color, { rings = 6, sides = 10 } = {}) => lathe(Array.from({ length: rings + 1 }, (_, k) => { const a = (k / rings - 0.5) * Math.PI; return [k === 0 || k === rings ? 0 : Math.cos(a) * r, Math.sin(a) * r]; }), color, { sides });
+const sphere = (r, color, { rings = 6, sides = 10 } = {}) => {
+    const outline = (n) => Array.from({ length: n + 1 }, (_, k) => { const a = (k / n - 0.5) * Math.PI; return [k === 0 || k === n ? 0 : Math.cos(a) * r, Math.sin(a) * r]; });
+    const m = lathe(outline(rings), color, { sides });
+    const step = Math.ceil(24 / rings), list = Array.isArray(color) && typeof color[0] !== 'number';
+    for (const p of m.s) p.hi = once(() => ring(outline(rings * step), list ? Array.from({ length: rings * step }, (_, s) => color[Math.floor(s / step) % color.length]) : color, { sides: FINE, few: sides, turn: 0, from: 0, all: rings * step + 1, low: true, high: true }));
+    return m;
+};
 /** a flat floor seen from above, nx x nz pieces (color2: chequered) */
 const plane = (w, d, color, { nx = 1, nz = 1, color2 = color } = {}) => {
     const s = [], X = (i) => (i / nx - 0.5) * w, Z = (j) => (j / nz - 0.5) * d;

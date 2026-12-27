@@ -18,7 +18,11 @@ export default function (t) {
     t.expect(t.get('falls') === 2, '가시에 닿아도 그대로');
     t.set('px', 21 * 24).set('py', 120).frames(60);
     t.shot('가운데');
-    t.set('px', 37 * 24).set('py', 100).frames(30);
+    // 처음 자리에서 키만으로 깃발까지 정말 갈 수 있는지: 키트가 직접 수없이 해 봄
+    t.set('px', x0).set('py', y0).frames(10);
+    const falls = t.get('falls');
+    t.expect(t.solve({ keys: ['left', 'right', ['right', 'space']], goal: () => t.get('playing') === 0, lost: () => t.get('falls') > falls, progress: () => Math.floor(t.get('px') / 100), where: () => [t.get('px'), t.get('py')] }), '깃발까지 갈 수 없음');
+    t.frames(5);
     t.expect(t.get('playing') === 0 && t.object('over').visible, '깃발에 닿아도 끝나지 않음');
     t.shot('도착');
 }

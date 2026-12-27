@@ -95,7 +95,7 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
             const object = name.includes('$') && !name.startsWith('$') ? name.slice(0, name.indexOf('$')) : null;
             globals.set(name, { id: newId(), init: 0, object });
             if (object) objectId(d, object);
-            if (d.init) { const v = constant(d.init); globals.get(name).init = typeof v === 'boolean' ? Number(v) : v; }
+            if (d.init) { const v = constant(d.init); globals.get(name).init = typeof v === 'boolean' ? Number(v) : v; if (v === '') warn(d, `${name} = '': Entry starts it with 0, not an empty text; set it in on('start', ...)`); }
         });
     });
     lower(ast, { fail: (node, message) => note(lineOf(node), message), lists: new Set(lists.keys()), consts: new Set(Object.keys(consts)) });

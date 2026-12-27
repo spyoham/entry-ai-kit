@@ -4,29 +4,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import url from 'node:url';
-import zlib from 'node:zlib';
 import { colour, mix } from './colour.mjs';
+import { pngFile } from './png.mjs';
 export { model, packModels } from './model.mjs';
+export { views, noise3 } from './views.mjs';
 export { colour, mix };
 
 /* ------------------------------------------------------------------ PNG --- */
 
-const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
-function crc32(buf) { let c = 0xffffffff; for (let i = 0; i < buf.length; i++) c = CRC[(c ^ buf[i]) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }
-function chunk(type, data) {
-    const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
-    const body = Buffer.concat([Buffer.from(type, 'ascii'), data]);
-    const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(body));
-    return Buffer.concat([len, body, crc]);
-}
 /** rgba: w * h * 4 bytes -> PNG file bytes */
-export function encodePng(w, h, rgba) {
-    const head = Buffer.alloc(13);
-    head.writeUInt32BE(w, 0); head.writeUInt32BE(h, 4); head[8] = 8; head[9] = 6;
-    const raw = Buffer.alloc((w * 4 + 1) * h);
-    for (let y = 0; y < h; y++) Buffer.from(rgba.buffer, rgba.byteOffset + y * w * 4, w * 4).copy(raw, y * (w * 4 + 1) + 1);
-    return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', zlib.deflateSync(raw, { level: 9 })), chunk('IEND', Buffer.alloc(0))]);
-}
+export const encodePng = (w, h, rgba) => pngFile(w, h, rgba);
 export function pngSize(buf) {
     if (buf.length < 24 || buf.readUInt32BE(0) !== 0x89504e47) throw new Error('not a PNG file');
     return { w: buf.readUInt32BE(16), h: buf.readUInt32BE(20) };
@@ -181,15 +168,19 @@ const LOOK = { '#': { color: '#8a5a3b', top: '#5fb04a', solid: true } };
  * Letters without a tile are empty squares; find(letter) tells where they stand. Use it like this:
  *   const map = tilemap([...]);   uses: [map],   objects: [..., ...map.objects, background]
  * The map follows CAM_X, CAM_Y (the point of the map in the middle of the stage). Functions: tools/parts/tile.js.
+ * Several levels: tilemap([[...rows], [...rows]]), the smaller ones filled up with empty squares. The variable STAGE (1, 2 ...)
+ * says which one is seen and walked on; find(letter) gives { x, y, stage }, find(letter, 2) those of level 2.
  */
 export function tilemap(rows, { size = 24, tiles = LOOK, scene = null, id = 'map', name = '지도' } = {}) {
-    const cells = rows.map((r) => [...r]);
-    const nr = cells.length, nc = Math.max(...cells.map((r) => r.length));
+    const several = Array.isArray(rows[0]), maps = (several ? rows : [rows]).map((m) => m.map((r) => [...r]));
+    const nr = Math.max(...maps.map((m) => m.length)), nc = Math.max(...maps.flat().map((r) => r.length));
+    for (const m of maps) while (m.length < nr) m.unshift([]);
     const kinds = Object.keys(tiles);
+    let cells = maps[0];
     const at = (c, r) => (r < 0 || r >= nr ? undefined : cells[r][c]);       // r from the top
     const grid = [];
-    for (let r = nr - 1; r >= 0; r--) for (let c = 0; c < nc; c++) grid.push(kinds.indexOf(at(c, r)) + 1);
-    if (grid.length > 5000) throw new Error(`tilemap: ${nc} x ${nr} = ${grid.length}칸 (5000칸까지)`);
+    for (cells of maps) for (let r = nr - 1; r >= 0; r--) for (let c = 0; c < nc; c++) grid.push(kinds.indexOf(at(c, r)) + 1);
+    if (grid.length > 5000) throw new Error(`tilemap: ${nc} x ${nr}${several ? ` x ${maps.length}판` : ''} = ${grid.length}칸 (5000칸까지)`);
     const speck = (x, y) => { const n = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453; return n - Math.floor(n); };
     const look = (t, x, y, c, r) => {
         const open = at(c, r - 1) === undefined || !(at(c, r - 1) in tiles);
@@ -201,7 +192,7 @@ export function tilemap(rows, { size = 24, tiles = LOOK, scene = null, id = 'map
     // pictures of at most 480 x 270 stage units, each an object of its own
     const wide = Math.max(1, Math.floor(480 / size)), high = Math.max(1, Math.floor(270 / size));
     const objects = [], code = [];
-    for (let r0 = 0; r0 < nr; r0 += high) for (let c0 = 0; c0 < nc; c0 += wide) {
+    for (const [k, map] of maps.entries()) { cells = map; for (let r0 = 0; r0 < nr; r0 += high) for (let c0 = 0; c0 < nc; c0 += wide) {
         const w = Math.min(wide, nc - c0), h = Math.min(high, nr - r0);
         let any = false;
         for (let r = r0; r < r0 + h; r++) for (let c = c0; c < c0 + w; c++) if (at(c, r) in tiles) any = true;
@@ -211,20 +202,20 @@ export function tilemap(rows, { size = 24, tiles = LOOK, scene = null, id = 'map
             const c = c0 + Math.floor(x / size), r = r0 + Math.floor(y / size), t = tiles[at(c, r)];
             return t ? look(t, x % size, y % size, c, r) : null;
         }, false);
-        objects.push(sprite(oid, { name: `${name} ${objects.length + 1}`, pictures: [art], scene }));
+        objects.push(sprite(oid, { name: `${name} ${objects.length + 1}`, pictures: [art], scene, visible: k === 0 }));
         const mx = (c0 + w / 2) * size, my = (nr - r0 - h / 2) * size;
         code.push(`on('${scene === null ? 'start' : 'scene'}', '${oid}', function () {
     for (;;) {
         goto(${mx} - CAM_X, ${my} - CAM_Y);
-        if (Math.abs(x()) < ${240 + (w * size) / 2} && Math.abs(y()) < ${135 + (h * size) / 2}) { show(); } else { hide(); }
+        if (${several ? `STAGE == ${k + 1} && ` : ''}Math.abs(x()) < ${240 + (w * size) / 2} && Math.abs(y()) < ${135 + (h * size) / 2}) { show(); } else { hide(); }
     }
 });`);
-    }
-    const spots = (letter) => { const out = []; cells.forEach((row, r) => row.forEach((ch, c) => { if (ch === letter) out.push({ x: (c + 0.5) * size, y: (nr - r - 0.5) * size, c, r: nr - 1 - r }); })); return out; };
+    } }
+    const spots = (letter, stage = 0) => { const out = []; maps.forEach((m, k) => { if (!stage || stage === k + 1) m.forEach((row, r) => row.forEach((ch, c) => { if (ch === letter) out.push({ x: (c + 0.5) * size, y: (nr - r - 0.5) * size, c, r: nr - 1 - r, stage: k + 1 }); })); }); return out; };
     return {
         objects, find: spots, width: nc * size, height: nr * size,
-        consts: { TILE_SIZE: size, TILE_COLS: nc, TILE_ROWS: nr, MAP_W: nc * size, MAP_H: nr * size },
+        consts: { TILE_SIZE: size, TILE_COLS: nc, TILE_ROWS: nr, MAP_W: nc * size, MAP_H: nr * size, STAGES: maps.length, ...(several ? {} : { STAGE: 1 }) },
         data: { TILES: grid, TILE_SOLID: [0, ...kinds.map((k) => (tiles[k].solid === false ? 0 : 1))] },
-        source: `let CAM_X = 240;\nlet CAM_Y = 135;\n${code.join('\n')}\n`,
+        source: `${several ? 'let STAGE = 1;\n' : ''}let CAM_X = 240;\nlet CAM_Y = 135;\n${code.join('\n')}\n`,
     };
 }

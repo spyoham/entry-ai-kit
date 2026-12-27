@@ -1,0 +1,107 @@
+// Writes and changes the files of a work, many places in one go, then checks the work.
+//   node tools/edit.mjs works/<name> [--fast] [--all] [--no-check] [--file changes.txt]  < changes
+// The changes, as many as wanted:
+//   <<<<<<< main.js
+//   the lines as they are now
+//   =======
+//   the lines as they should be
+//   >>>>>>>
+// Nothing above ======= : the file gets exactly what is below (new, or written anew).
+// All or nothing: when one place is not found, no file is touched and what is there instead is shown.
+// Part of the Entry AI kit. Made by spyoham.
+import fs from 'node:fs';
+import path from 'node:path';
+import url from 'node:url';
+import { spawnSync } from 'node:child_process';
+import { checkCredit, ROOT } from './credit.mjs';
+
+/** the text of the changes -> [{ file, old, now, line }] */
+export function readChanges(text) {
+    const out = [], wrong = [];
+    let part = null, last = null;
+    text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').split('\n').forEach((l, i) => {
+        const head = l.match(/^<{5,}\s*(.*?)\s*$/);
+        if (head && (!part || part.on === 'now')) {
+            if (part) wrong.push(`${part.line}째 줄의 <<<<<<< 가 >>>>>>> 로 끝나지 않았습니다`);
+            last = head[1] || last;
+            if (!last) wrong.push(`${i + 1}째 줄: <<<<<<< 뒤에 파일 이름을 적습니다`);
+            part = { file: last, old: [], now: [], on: 'old', line: i + 1 };
+        } else if (part?.on === 'old' && /^={5,}\s*$/.test(l)) part.on = 'now';
+        else if (part?.on === 'now' && /^>{5,}/.test(l)) { out.push(part); part = null; } else if (part) part[part.on].push(l);
+        else if (l.trim()) wrong.push(`${i + 1}째 줄이 <<<<<<< 와 >>>>>>> 사이에 있지 않습니다: ${l.trim().slice(0, 60)}`);
+    });
+    if (part) wrong.push(`${part.line}째 줄의 <<<<<<< 가 ${part.on === 'old' ? '======= 와 ' : ''}>>>>>>> 로 끝나지 않았습니다`);
+    if (!out.length && !wrong.length) wrong.push('바꿀 것이 없습니다');
+    return { changes: out, wrong };
+}
+
+const find = (lines, want, same) => { const at = []; for (let i = 0; i + want.length <= lines.length; i++) if (want.every((w, k) => same(lines[i + k], w))) at.push(i); return at; };
+const indent = (l) => l.match(/^\s*/)[0];
+
+/** one change on the lines of a file -> { lines } or { why } */
+export function applyChange(lines, { old, now }) {
+    let at = find(lines, old, (a, b) => a === b), shift = null;
+    if (!at.length) {       // the same but for the space at the ends of the lines: moved as the first line is
+        at = find(lines, old, (a, b) => a.trim() === b.trim());
+        const k = old.findIndex((l) => l.trim());
+        if (at.length === 1 && k >= 0) shift = [indent(old[k]), indent(lines[at[0] + k])];
+    }
+    if (at.length > 1) return { why: `같은 곳이 ${at.length}군데입니다 (${at.slice(0, 5).map((i) => i + 1).join(', ')}째 줄): 앞뒤 줄을 더 적어 한 곳만 가리키게 합니다` };
+    if (!at.length) {
+        // the place that is most like these lines: the share of the words they have in common, comments aside
+        const words = (l) => new Set(l.replace(/\/\/.*$/, '').match(/[\p{L}\p{N}_$]+|[^\s\p{L}\p{N}_$]/gu) ?? []);
+        const have = lines.map(words), want = old.map(words);
+        const like = (a, b) => { if (!a.size || !b.size) return 0; let n = 0; for (const w of a) if (b.has(w)) n++; return n / Math.max(a.size, b.size); };
+        let best = 0, most = 0;
+        for (let i = 0; i < lines.length; i++) { let n = 0; for (let k = 0; k < old.length && i + k < lines.length; k++) n += like(want[k], have[i + k]); if (n > most) { most = n; best = i; } }
+        if (most < 0.45 * want.filter((w) => w.size).length) return { why: `이런 줄이 없습니다: ${old.find((l) => l.trim())?.trim().slice(0, 80) ?? ''}` };
+        const from = Math.max(0, best - 1), to = Math.min(lines.length, best + Math.min(old.length, 14) + 1);
+        return { why: `그대로 있지 않습니다. 비슷한 곳은 지금 이렇습니다 (${from + 1}째 줄부터):\n${lines.slice(from, to).join('\n')}` };
+    }
+    const put = shift ? now.map((l) => (l.trim() && l.startsWith(shift[0]) ? shift[1] + l.slice(shift[0].length) : l)) : now;
+    return { lines: [...lines.slice(0, at[0]), ...put, ...lines.slice(at[0] + old.length)] };
+}
+
+/** all the changes on the files of dir -> { files: Map(name -> text), wrong: [] }; writes nothing */
+export function applyChanges(dir, changes) {
+    const files = new Map(), wrong = [], ends = new Map();
+    for (const c of changes) {
+        const full = path.resolve(dir, c.file), name = path.relative(dir, full);
+        if (!name || name.startsWith('..') || path.isAbsolute(name)) { wrong.push(`${c.file}: 작품 폴더 밖의 파일은 바꾸지 않습니다`); continue; }
+        const there = fs.existsSync(full);
+        if (!c.old.some((l) => l.trim())) { files.set(full, c.now.join('\n') + '\n'); continue; }
+        if (!files.has(full)) {
+            if (!there) { wrong.push(`${c.file}: 없는 파일입니다 (새로 만들려면 ======= 위를 비웁니다)`); continue; }
+            const text = fs.readFileSync(full, 'utf8');
+            ends.set(full, text.includes('\r\n') ? '\r\n' : '\n');
+            files.set(full, text.replace(/\r\n/g, '\n'));
+        }
+        const r = applyChange(files.get(full).split('\n'), c);
+        if (r.why) wrong.push(`${c.file} (바꿀 것의 ${c.line}째 줄): ${r.why}`); else files.set(full, r.lines.join('\n'));
+    }
+    for (const [f, e] of ends) if (e === '\r\n') files.set(f, files.get(f).replace(/\r?\n/g, '\r\n'));
+    return { files, wrong };
+}
+
+if (process.argv[1] && import.meta.url === url.pathToFileURL(path.resolve(process.argv[1])).href) {
+    checkCredit({ quiet: true });
+    const args = process.argv.slice(2);
+    const at = args.indexOf('--file');
+    const file = at >= 0 ? args.splice(at, 2)[1] : null;
+    const target = args.find((a) => !a.startsWith('--'));
+    const fail = (list) => { console.error('바꾼 것이 없습니다 (하나라도 틀리면 모두 그대로 둠):\n' + list.map((x) => '  ' + x).join('\n')); process.exit(1); };
+    if (!target) fail(['쓰는 법: node tools/edit.mjs works/<이름> [--file 바꿀것.txt]   (바꿀 것은 표준 입력이나 파일로: AGENTS.md)']);
+    const inside = path.relative(path.join(ROOT, 'works'), path.resolve(target));
+    if (!inside || inside.startsWith('..') || path.isAbsolute(inside)) fail([`${target}: works/ 안의 작품만 바꿉니다`]);
+    if (!file && process.stdin.isTTY) fail(['바꿀 것을 표준 입력이나 --file 로 줍니다']);
+    const text = fs.readFileSync(file ?? 0, 'utf8');
+    if (!file && /\uFFFD|\?\?\?/.test(text)) console.log('주의: 글자가 깨져 들어온 것 같습니다. PowerShell 이면 바꿀 것을 파일에 써서 --file 로 줍니다');
+    const { changes, wrong } = readChanges(text);
+    if (wrong.length) fail(wrong);
+    const r = applyChanges(path.resolve(target), changes);
+    if (r.wrong.length) fail(r.wrong);
+    for (const [f, t] of r.files) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, t); }
+    console.log(`바꿈: ${[...r.files.keys()].map((f) => path.relative(path.resolve(target), f)).join(', ')} (${changes.length}곳)`);
+    if (args.includes('--no-check') || !fs.existsSync(path.join(target, 'work.mjs'))) process.exit(0);
+    process.exit(spawnSync(process.execPath, [path.join(ROOT, 'tools/check.mjs'), target, ...args.filter((a) => a.startsWith('--') && a !== '--no-check')], { stdio: 'inherit' }).status ?? 1);
+}

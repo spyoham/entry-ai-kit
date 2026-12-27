@@ -76,7 +76,7 @@ function press(type, code) {
 const plain = (v) => (typeof v === 'string' && v !== '' && String(Number(v)) === v ? Number(v) : v);
 
 class RealRun {
-    constructor() { this.frame = 0; this.failed = []; this.shots = []; this.logs = []; this.answers = []; this.at = { x: 0, y: 0 }; }
+    constructor() { this.frame = 0; this.failed = []; this.shots = []; this.logs = []; this.answers = []; this.at = { x: 0, y: 0 }; this.plays = []; this.solved = 0; }
     get running() { return E.engine.isState('run'); }
     get errors() { return errors; }
     begin() {
@@ -106,8 +106,24 @@ class RealRun {
     mouse(x, y) { this.at = { x, y }; pointer('move', x, y); return this; }
     mouseDown(x, y) { if (x !== undefined) this.mouse(x, y); E.stage.updateForce(); pointer('down', this.at.x, this.at.y); return this; }
     mouseUp() { pointer('up', this.at.x, this.at.y); return this; }
+    drag(x1, y1, x2, y2, n = 20) { this.mouseDown(x1, y1); this.frames(1); for (let k = 1; k <= n; k++) { this.mouse(x1 + ((x2 - x1) * k) / n, y1 + ((y2 - y1) * k) / n); this.frames(1); } return this.mouseUp(); }
     click(x, y, n = 1) { this.mouseDown(x, y); this.frames(n); return this.mouseUp(); }
     answer(text) { this.answers.push(String(text)); return this; }
+    /** repeats what tools/solve.mjs found */
+    solve({ keys = [], goal }) {
+        const known = this.plays[this.solved++];
+        if (!known) return false;
+        const actions = [[], ...keys.map((k) => [k].flat())];
+        let held = [];
+        for (const [a, n] of known.play) {
+            for (const k of held) if (!actions[a].includes(k)) this.keyUp(k);
+            for (const k of actions[a]) if (!held.includes(k)) this.keyDown(k);
+            held = actions[a];
+            this.frames(n);
+        }
+        for (const k of held) this.keyUp(k);
+        return known.ok && !!goal(this);
+    }
     _var(name, kind) {
         const v = E.variableContainer[kind].find((x) => x.getName() === name);
         if (!v) throw new Error(`${kind === 'lists_' ? '리스트' : '전역 변수'} ${name} 이 없습니다`);
@@ -138,11 +154,12 @@ function seeded(seed) {
     return () => { s = (s + 0x6d2b79f5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
 
-export async function test(address, seed) {
+export async function test(address, seed, plays = []) {
     const module = await import(address);
     errors.length = 0;
     const random = Math.random;
     const run = new RealRun();
+    run.plays = plays;
     let testError = null;
     K.hold();
     Math.random = seeded(seed);

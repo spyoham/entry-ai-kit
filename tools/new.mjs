@@ -1,6 +1,6 @@
 // Starts a new work: works/<name>/ with a work.mjs, a main.js and a test.mjs to fill in.
 //   node tools/new.mjs <name> ["보이는 이름"] [--from <a work under works/>]
-// --from: starts from a copy of a work that is already there (hop: platformer, kick3d: 3D, dodge: scenes ...).
+// --from: starts from a copy of a work that is already there (hop: platformer, kick3d: 3D, dodge: scenes ...) and prints it.
 // Part of the Entry AI kit. Made by spyoham.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -21,7 +21,8 @@ if (from !== null) {
     fs.cpSync(source, dir, { recursive: true });
     const file = path.join(dir, 'work.mjs');
     fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^    name: .*$/m, () => `    name: ${JSON.stringify(title)},`));
-    console.log(`만들었습니다: works/${id}/ (works/${path.basename(from)} 의 사본: work.mjs, main.js, test.mjs)\n다음: 고친 뒤 node tools/check.mjs works/${id}`);
+    console.log(`만들었습니다: works/${id}/ (works/${path.basename(from)} 의 사본, 아래가 그 내용)\n다음: node tools/edit.mjs works/${id} 로 고칩니다`);
+    for (const f of fs.readdirSync(dir).filter((f) => /\.(m?js)$/.test(f)).sort()) console.log(`\n──── ${f}\n${fs.readFileSync(path.join(dir, f), 'utf8').trimEnd()}`);
     process.exit(0);
 }
 fs.mkdirSync(dir, { recursive: true });
@@ -40,7 +41,6 @@ export default {
 };
 `);
 fs.writeFileSync(path.join(dir, 'main.js'), `// ${title}
-// 문법은 docs/01-언어.md, 쓸 수 있는 함수는 docs/02-내장-함수.md
 
 let score = 0;
 
@@ -55,7 +55,7 @@ on('start', 'label', function () {
     write('← → 로 움직이기');
 });
 `);
-fs.writeFileSync(path.join(dir, 'test.mjs'), `// node tools/check.mjs works/${id} 가 이대로 작품을 돌립니다. 쓸 수 있는 것은 docs/05-확인하기.md
+fs.writeFileSync(path.join(dir, 'test.mjs'), `// node tools/check.mjs works/${id} 가 이대로 작품을 돌립니다. 쓸 수 있는 것: AGENTS.md 의 test.mjs
 export default function (t) {
     t.frames(10);
     const x0 = t.object('hero').x;
@@ -64,4 +64,4 @@ export default function (t) {
     t.shot('오른쪽으로 감');
 }
 `);
-console.log(`만들었습니다: works/${id}/ (work.mjs, main.js, test.mjs)\n다음: node tools/check.mjs works/${id}`);
+console.log(`만들었습니다: works/${id}/ (work.mjs, main.js, test.mjs: 오브젝트 label, hero, back 이 있는 작은 틀)\n다음: node tools/edit.mjs works/${id} 로 세 파일을 씁니다`);

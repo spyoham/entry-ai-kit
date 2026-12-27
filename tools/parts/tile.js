@@ -1,6 +1,6 @@
 // Part of the Entry AI kit. Made by spyoham.
 // Walking on a map of squares (work.mjs: ...tilemap([...])). Positions are the map's own: (0, 0) is its lower
-// left corner, x grows to the right, y upward, one square is TILE_SIZE wide.
+// left corner, x grows to the right, y upward, one square is TILE_SIZE wide. Of several levels the one STAGE says.
 let TILE_HIT = 0;       // tileMoveX, tileMoveY: 1 when a solid square stopped it
 
 // 그 자리의 칸 번호 (0 빈칸. 지도 밖은 옆이 막힌 칸 1, 위와 아래는 빈칸)
@@ -9,12 +9,12 @@ function tileAt(px, py) {
     let r = idiv(py, TILE_SIZE);
     if (r < 0 || r >= TILE_ROWS) { return 0; }
     if (c < 0 || c >= TILE_COLS) { return 1; }
-    return TILES[r * TILE_COLS + c + 1];
+    return TILES[((STAGE - 1) * TILE_ROWS + r) * TILE_COLS + c + 1];
 }
 function tileSet(px, py, tile) {
     let c = idiv(px, TILE_SIZE);
     let r = idiv(py, TILE_SIZE);
-    if (c >= 0 && c < TILE_COLS && r >= 0 && r < TILE_ROWS) { TILES[r * TILE_COLS + c + 1] = tile; }
+    if (c >= 0 && c < TILE_COLS && r >= 0 && r < TILE_ROWS) { TILES[((STAGE - 1) * TILE_ROWS + r) * TILE_COLS + c + 1] = tile; }
 }
 // 막힌 칸인가
 function tileSolid(px, py) {

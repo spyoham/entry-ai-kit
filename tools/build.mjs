@@ -60,6 +60,14 @@ export async function buildWork(arg, { out } = {}) {
     const data = Object.assign({}, ...(work.uses ?? []).map((u) => u.data ?? {}), work.data ?? {});
     const models = work.models ? packModels(work.models) : null;
     if (models) { Object.assign(data, models.data); Object.assign(consts, models.consts); }
+    // objects whose pictures come from views(...): what turnTo of tools/parts/view.js looks up
+    const viewed = {};
+    for (const o of work.objects) {
+        const first = o?.pictures?.findIndex((p) => p.views) ?? -1;
+        if (first < 0) continue;
+        const v = o.pictures[first].views;
+        for (const [k, x] of Object.entries({ VIEW_FIRST: first + 1, VIEW_TURNS: v.turns, VIEW_TILTS: v.tilts, VIEW_LOW: v.low, VIEW_STEP: v.tilts > 1 ? (v.high - v.low) / (v.tilts - 1) : 1 })) viewed[o.id] = (data[k] ??= []).push(x);
+    }
 
     // ---- sources: each is parsed alone first, so that a syntax error names its file and line
     const files = work.sources ?? ['main.js'];
@@ -111,7 +119,7 @@ export async function buildWork(arg, { out } = {}) {
     const info = Object.fromEntries(work.objects.map((o) => [o.id, { kind: o.kind, scene: o.scene ?? sceneNames[0], first: (o.scene ?? sceneNames[0]) === sceneNames[0], pictures: o.pictures.map((p) => p.name), sounds: o.sounds.map((s) => s.name) }]));
     let prog;
     try {
-        prog = compileProgram([expanded], { speed: work.speed ?? 60, consts, objects: ids, scenes: sceneOf, info, nameArgs: models?.nameArgs ?? NO_MODELS, nameOf: (o) => work.objects.find((x) => x.id === o)?.name ?? o, ...(work.options ?? {}) });
+        prog = compileProgram([expanded], { speed: work.speed ?? 60, consts, objects: ids, scenes: sceneOf, info, nameArgs: { ...(models?.nameArgs ?? NO_MODELS), turnTo: { index: 0, names: viewed, what: 'views(...) 그림을 가진 오브젝트' } }, nameOf: (o) => work.objects.find((x) => x.id === o)?.name ?? o, ...(work.options ?? {}) });
     } catch (e) {
         if (!(e instanceof CompileErrors)) throw new BuildError('컴파일: ' + e.message + (process.env.EJS_DEBUG ? '\n' + e.stack : ''));
         const lines = expanded.split('\n');
@@ -175,7 +183,7 @@ export async function buildWork(arg, { out } = {}) {
     if (jsonBytes > SAVE_MAX) warnings.push(`작품 자료가 ${(jsonBytes / 1e6).toFixed(1)} MB 입니다: 엔트리 사이트는 약 16 MB 를 넘는 작품을 저장하지 못합니다`);
     const stats = { blocks, variables: prog.variables.filter((v) => v.variableType !== 'list').length, lists: prog.variables.filter((v) => v.variableType === 'list').length,
         functions: prog.functions.length, objects: objects.length, macros: count, bytes: fs.statSync(file).size };
-    return { id, dir, file, project, stats, warnings, work, quiet: [...prog.hidden.filter((n) => /^임시\d+$/.test(n)), ...prog.passed, ...parts.names, ...Object.keys(models?.data ?? {}), ...(work.uses ?? []).flatMap((u) => [...Object.keys(u.data ?? {}), ...Object.keys(u.consts ?? {})])] };
+    return { id, dir, file, project, stats, warnings, work, quiet: [...prog.hidden.filter((n) => /^임시\d+$/.test(n)), ...prog.passed, ...parts.names, ...Object.keys(data).filter((n) => /^VIEW_/.test(n)), ...Object.keys(models?.data ?? {}), ...(work.uses ?? []).flatMap((u) => [...Object.keys(u.data ?? {}), ...Object.keys(u.consts ?? {})])] };
 }
 
 export function report(err) {

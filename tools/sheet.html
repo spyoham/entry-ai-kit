@@ -30,12 +30,12 @@ const TYPES = { png: 'image/png', jpg: 'image/jpeg', svg: 'image/svg+xml' };
 const AUTO = [5, 60, 180, 420, 900];        // when the test takes no pictures itself
 const MOST = 9;
 
-window.runTest = async ({ test, frames, seed, all, quiet, tessvm }) => {
+window.runTest = async ({ test, frames, seed, all, quiet, tessvm, plays }) => {
     const style = document.createElement('style');
     style.textContent = OVERLAY_CSS;
     document.head.append(style);
     const { project, files } = await readEnt(new Uint8Array(await (await fetch('/work.ent')).arrayBuffer()));
-    const run = new Run(project, { seed, tessvm, start: false, host: { measureText: measureTextBox } });
+    const run = new Run(project, { seed, tessvm, start: false, plays, searching: false, host: { measureText: measureTextBox } });
     const vm = run.vm;
     await loadAssets(vm.model, async (asset, kind) => {
         const hit = kind === 'image' && findAsset(files, asset, kind);

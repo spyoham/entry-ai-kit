@@ -29,5 +29,6 @@ export const warnings = [
     ['없는 소리', run('  sound("coim");'), /main\.js:2 .*coim/],
     ['받는 곳이 없는 신호', run('  broadcast("끝");'), /main\.js:2 .*끝/],
     ['보내는 곳이 없는 신호', 'on("msg:끝", "a", function () {\n  hide();\n});\n', /main\.js:1 .*끝/],
+    ['빈 글자로 시작하는 변수', 'let s = "";\n' + run('  say(s);'), /main\.js:1 .*0/],
     ['글상자가 아닌 곳에 write', run('  write("x");'), /main\.js:2 .*write/],
 ];

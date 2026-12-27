@@ -9,6 +9,7 @@ import path from 'node:path';
 import url from 'node:url';
 import zlib from 'node:zlib';
 import { buildWork, report } from './build.mjs';
+import { plays } from './check.mjs';
 import { checkCredit, ROOT } from './credit.mjs';
 import { readEnt, findAsset } from './runner/ent.js';
 import { openBrowser } from './browser.mjs';
@@ -75,7 +76,7 @@ try {
 
     const shots = [];
     if (hasTest) {
-        const r = await page.evaluate(async ({ here, seed }) => (await import(here + 'entry-page.js')).test(here + 'test.mjs', seed), { here: HERE, seed: 1 });
+        const r = await page.evaluate(async ({ here, seed, plays }) => (await import(here + 'entry-page.js')).test(here + 'test.mjs', seed, plays), { here: HERE, seed: 1, plays: await plays(built, testFile) ?? [] });
         shots.push(...r.shots);
         for (const l of r.logs) console.log('  [test] ' + l);
         const tell = (title, list) => { if (list.length) { code = 1; console.log(title); for (const x of list) console.log('  ' + x); } };

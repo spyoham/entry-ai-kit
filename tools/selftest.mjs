@@ -12,6 +12,10 @@ import { checkCredit, ROOT } from './credit.mjs';
 import { fuzz } from './selftest/fuzz.mjs';
 import { checkParts } from './selftest/parts.mjs';
 import { mistakes, warnings } from './selftest/mistakes.mjs';
+import { checkEdit } from './selftest/edit.mjs';
+import { checkViews } from './selftest/views.mjs';
+import { checkGuide } from './selftest/guide.mjs';
+import { checkSolve } from './selftest/solve.mjs';
 
 checkCredit();
 let bad = 0;
@@ -62,6 +66,9 @@ for (const [name, problem] of await checkParts()) ok(!problem, name + (problem ?
     (await import(url.pathToFileURL(path.join(dir, 'test.mjs')).href)).default(run);
     ok(!run.failed.length && !run.errors.length, '복제본에 넘긴 값이 제자리에 감' + [...run.failed, ...run.errors].map((x) => '\n     ' + x).join(''));
 }
+
+// ---- changes to files, pictures of models, and what AGENTS.md says
+for (const check of [checkEdit, checkViews, checkGuide, checkSolve]) for (const [name, problem] of await check()) ok(!problem, name + (problem ? ': ' + problem : ''));
 
 // ---- 4. mistakes are told with their place
 {
