@@ -5,9 +5,19 @@ const W = 960, H = 540;
 const light = (r, g, b) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
 const contrast = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
 
+/** a plate for texts (pic.panel), with or without a title */
+const isPlate = (o) => /^panel(_title)?$/.test(o.picture?.name ?? '');
+/** the middle of what can be written on, half its height, and the lower edge of the band of the title (as panel in art.mjs draws them) */
+function face(o) {
+    // (its picture has DENSITY = 2 pixels for a unit of the stage)
+    const s = Math.abs(o.scaleY) * 2, half = (o.height * s) / 4, band = o.picture.name === 'panel_title' ? Math.min(34, (o.height / 2) * 0.3) * s : 0;
+    const top = o.y + half - 2 * s - band, bottom = o.y - half + 7 * s;
+    return { y: o.y - band / 2, half: half - band / 2, top, bottom, band };
+}
+
 // (vm.displayList goes from the back to the front)
 export class Eyes {
-    constructor(renderer, vm) { this.renderer = renderer; this.vm = vm; this.texts = new Map(); this.things = new Map(); this.across = new Map(); this.under = new Map(); this.over = new Map(); this.wide = new Map(); this.cut = new Map(); this.half = new Map(); this.flat = []; this.flatOf = new Map(); }
+    constructor(renderer, vm) { this.renderer = renderer; this.vm = vm; this.texts = new Map(); this.things = new Map(); this.across = new Map(); this.under = new Map(); this.over = new Map(); this.wide = new Map(); this.cut = new Map(); this.half = new Map(); this.band = new Map(); this.high = new Map(); this.flat = []; this.flatOf = new Map(); }
 
     /** the stage as it is, the part r of it: pixels from the lower left */
     _read(r) {
@@ -37,14 +47,14 @@ export class Eyes {
         const others = vm.displayList.slice(0, at).filter((o) => o.kind === 'entity' && o.visible && o.type !== 'textBox' && o.picture && o.alpha > 0.3 && o.width * Math.abs(o.scaleX) > 14 && o.width * Math.abs(o.scaleX) < 470 && mine(o.target.id) && reach(o)).slice(0, 12);
         // (a plate that is under the whole text is what a text should have)
         const half = (o) => o.width * Math.abs(o.scaleX) / 2;
-        const under = (o) => o.picture.name === 'panel' && (o.x - half(o) + 240) * 2 <= r.x + 8 && (o.x + half(o) + 240) * 2 >= r.x + r.w - 8;
+        const under = (o) => isPlate(o) && (o.x - half(o) + 240) * 2 <= r.x + 8 && (o.x + half(o) + 240) * 2 >= r.x + r.w - 8;
         if (others.every(under)) return;
         e.visible = false;
         const bare = this._read(r);
         for (const o of others) {
             if (under(o)) continue;
             // its own plate, too short for it
-            if (o.picture.name === 'panel' && Math.abs(o.y - (r.y + r.h / 2) / 2 + 135) < 10 && half(o) * 4 > r.w * 0.45 && half(o) * 4 < r.w) { this.wide.set(e.target.id, { plate: o.target.id, name, w: Math.round(r.w / 2), p: Math.round(half(o) * 2) }); continue; }
+            if (isPlate(o) && Math.abs(o.y - (r.y + r.h / 2) / 2 + 135) < 10 && half(o) * 4 > r.w * 0.45 && half(o) * 4 < r.w) { this.wide.set(e.target.id, { plate: o.target.id, name, w: Math.round(r.w / 2), p: Math.round(half(o) * 2) }); continue; }
             const b = this._without(o, r);
             let n = 0;
             for (let i = 0; i < b.length; i += 4) if (Math.abs(bare[i] - b[i]) + Math.abs(bare[i + 1] - b[i + 1]) + Math.abs(bare[i + 2] - b[i + 2]) > 40) n++;
@@ -71,23 +81,38 @@ export class Eyes {
 
     /** the only text on a plate, up or down on it with the rest of the plate empty. letters: id -> [lowest, highest] of the letters seen */
     _middle(e, name, mine, letters) {
-        const { vm } = this, w = e.width * Math.abs(e.scaleX) / 2, h = e.height * Math.abs(e.scaleY) / 2, id = e.target.id;
+        const { vm } = this, w = e.width * Math.abs(e.scaleX) / 2, { y: middle, half: h } = face(e), id = e.target.id;
         if (h < 28 || e.rotation % 360) return;
         // (what has only a corner on it does not count)
         const shared = (d, a, b) => Math.max(0, Math.min(a, d + b) - Math.max(-a, d - b)) / Math.max(1, Math.min(2 * a, 2 * b));
-        const on = vm.displayList.slice(vm.displayList.indexOf(e) + 1).filter((o) => o.kind === 'entity' && o.visible && mine(o.target.id) && (o.type !== 'textBox' || String(o.text).trim()) && shared(o.x - e.x, w, o.width * Math.abs(o.scaleX) / 2) * shared(o.y - e.y, h, o.height * Math.abs(o.scaleY) / 2) > 0.1);
+        const on = vm.displayList.slice(vm.displayList.indexOf(e) + 1).filter((o) => o.kind === 'entity' && o.visible && mine(o.target.id) && (o.type !== 'textBox' || String(o.text).trim()) && shared(o.x - e.x, w, o.width * Math.abs(o.scaleX) / 2) * shared(o.y - middle, h, o.height * Math.abs(o.scaleY) / 2) > 0.1);
+        // (what a pen has drawn may stand on it)
+        if (vm.displayList.slice(vm.displayList.indexOf(e) + 1).some((o) => o.kind !== 'entity' && o.count > 0)) return;
         const [text] = on, at = on.length === 1 && text.type === 'textBox' && !text.isClone ? letters.get(text.target.id) : null;
         if (!at) return;
-        const [low, high] = at, off = (low + high) / 2 - e.y, k = this.half.get(id) ?? { text: text.target.id, seen: 0, off: 0 };
+        const [low, high] = at, off = (low + high) / 2 - middle, k = this.half.get(id) ?? { text: text.target.id, seen: 0, off: 0 };
         this.half.set(id, k);
         k.seen++;
         // (lines that begin at the top of a box are read so, when there are some of them)
-        if (Math.abs(off) > Math.max(9, 0.26 * h) && high - low < (text.lineBreak ? 0.7 : 1.1) * h && low > e.y - h && high < e.y + h) { k.off++; Object.assign(k, { name, side: off > 0 ? '위' : '아래', h: Math.round(2 * h), y: Math.round(e.y), at: Math.round((low + high) / 2), line: text.lineBreak }); }
+        if (Math.abs(off) > Math.max(9, 0.26 * h) && high - low < (text.lineBreak ? 0.7 : 1.1) * h && low > middle - h && high < middle + h) { k.off++; Object.assign(k, { name, side: off > 0 ? '위' : '아래', h: Math.round(2 * h), y: Math.round(middle), at: Math.round((low + high) / 2), line: text.lineBreak }); }
+    }
+
+    /** a text that runs into the title of its plate, or is higher than the plate. letters as above */
+    _fits(e, name, mine, [low, high]) {
+        const { vm } = this, [left, , right] = this._place(e), x = (left + right) / 2, y = (low + high) / 2;
+        const o = vm.displayList.slice(0, vm.displayList.indexOf(e)).reverse().find((q) => q.kind === 'entity' && q.visible && isPlate(q) && mine(q.target.id) && !(q.rotation % 360) && Math.abs(x - q.x) < q.width * Math.abs(q.scaleX) / 2 && Math.abs(y - q.y) < q.height * Math.abs(q.scaleY) / 2);
+        if (!o) return;
+        const { top, bottom, band, y: middle } = face(o);
+        if (band && high > top + 1.5 && low < top - 1.5) { const k = this.band.get(e.target.id); if (!k || high - top > k.by) this.band.set(e.target.id, { plate: o.target.id, name, by: high - top }); }
+        // (a label that sits on the edge of a plate is meant so)
+        else if (high - low > top - bottom - 1 && Math.abs(y - middle) < (top - bottom) / 3 + 3) { const k = this.high.get(e.target.id); if (!k || high - low > k.h) this.high.set(e.target.id, { plate: o.target.id, name, h: high - low, p: top - bottom, all: o.height * Math.abs(o.scaleY) }); }
     }
 
     /** at a picture. mine: false for the objects that the kit put in; covers: the speech bubbles and the field of a question */
     look(name, mine, covers = []) {
         const { vm } = this;
+        // (under the end screen of the kit everything is dark and half covered, as it should be)
+        if (vm.displayList.some((e) => e.kind === 'entity' && e.visible && /^end\d+_shade$/.test(e.target.id))) return;
         const list = vm.displayList.filter((e) => e.kind === 'entity' && !e.isClone && e.visible && mine(e.target.id));
         const all = this._read({ x: 0, y: 0, w: W, h: H });
         const part = (r) => { const out = new Uint8Array(r.w * r.h * 4); for (let y = 0; y < r.h; y++) out.set(all.subarray(((r.y + y) * W + r.x) * 4, ((r.y + y) * W + r.x + r.w) * 4), y * r.w * 4); return out; };
@@ -126,7 +151,7 @@ export class Eyes {
                     if (d > 12) { const row = (i / 4 / r.w) | 0; if (!seen.length) lowest = row; highest = row; }
                     if (d > 12) seen.push([d, contrast(light(a[i], a[i + 1], a[i + 2]), light(b[i], b[i + 1], b[i + 2]))]);
                 }
-                if (seen.length) letters.set(id, [(r.y + lowest) / 2 - 135, (r.y + highest + 1) / 2 - 135]);
+                if (seen.length) { letters.set(id, [(r.y + lowest) / 2 - 135, (r.y + highest + 1) / 2 - 135]); this._fits(e, name, mine, letters.get(id)); }
                 // how much of the letters there would be with nothing else on the stage
                 const everything = vm.displayList, { colour, bgColor } = e;
                 vm.displayList = [e];
@@ -162,7 +187,7 @@ export class Eyes {
                 this.things.set(id, seen >= 12);
             }
         }
-        for (const e of list) if (e.type !== 'textBox' && e.picture?.name === 'panel') { this._plate(e, name, mine); this._middle(e, name, mine, letters); }
+        for (const e of list) if (e.type !== 'textBox' && isPlate(e)) { this._plate(e, name, mine); this._middle(e, name, mine, letters); }
         // one colour over most of the stage
         const count = new Map();
         for (let i = 0; i < all.length; i += 16) { const k = ((all[i] >> 2) << 12) | ((all[i + 1] >> 2) << 6) | (all[i + 2] >> 2); count.set(k, (count.get(k) ?? 0) + 1); }
@@ -189,6 +214,8 @@ export class Eyes {
         if (lost.length) out.push(`오브젝트 ${lost.slice(0, 8).join(', ')}: 보이게 해 두었는데 어느 그림에도 보이지 않음 (objects 에서 배경보다 뒤에 있거나 배경과 같은 색)`);
         if (this.cut.size) out.push(`단추가 무대 밖으로 잘림: ${[...this.cut].slice(0, 6).map(([id, k]) => `${id} (x ${k.x.join('…')}, y ${k.y.join('…')}, 그림 "${k.name}")`).join(' · ')} — 무대는 x -240…240, y -135…135`);
         for (const [id, k] of this.wide) out.push(`글상자 ${id}: 글이 그 판 ${k.plate} 보다 넓음 (글 ${k.w}, 판 ${k.p}, 그림 "${k.name}"): 판을 ${k.w + 24} 로 넓히거나 글을 줄입니다`);
+        for (const [id, k] of [...this.band].slice(0, 3)) out.push(`글상자 ${id}: 글이 판 ${k.plate} 의 제목 띠에 걸침 (그림 "${k.name}"): 글을 ${Math.ceil(k.by + 5)} 만큼 아래로 옮기거나 여러 줄 상자의 height 를 그 두 배만큼 줄입니다`);
+        for (const [id, k] of [...this.high].slice(0, 3)) out.push(`글상자 ${id}: 글이 그 판 ${k.plate} 보다 높음 (글 ${Math.round(k.h)}, 판의 안쪽 ${Math.round(k.p)}, 그림 "${k.name}"): 판의 height 를 ${Math.ceil((k.all + k.h - k.p + 8) / 2) * 2} 로 키우거나 fontSize 를 줄입니다`);
         for (const [id, k] of [...this.half].filter(([, q]) => q.off && q.off === q.seen).slice(0, 3)) out.push(`글상자 ${k.text}: 높이 ${k.h} 인 판 ${id} 의 ${k.side}쪽에만 글이 있고 나머지는 빔 (그림 "${k.name}"): ${k.line ? '줄을 더 쓰거나(\\n) 상자의 height 를 글에 맞게 줄입니다 (여러 줄 상자의 글은 맨 위에서 시작함)' : `글을 판 가운데로(지금 글 y ${k.at}, 판 y ${k.y}) 옮기거나 판을 줄이거나 무엇을 더 놓습니다`}`);
         for (const a of [...this.across.values()].slice(0, 3)) out.push(`글상자 ${a.text}: 글 뒤에 ${a.thing} 이(가) 걸쳐 있어 읽기 어려움 (그림 "${a.name}"): 자리를 떼거나, 글의 판(pic.panel)을 objects 에서 ${a.thing} 보다 앞에 둡니다`);
         for (const [id, k] of [...this.over].slice(0, 3)) out.push(`글의 판 ${id}: ${[...k.by].join(', ')} 이(가) 가장자리를 가리고 서 있음 (그림 "${k.name}"): 판과 글의 자리를 옮기거나 objects 에서 판을 더 앞에 둡니다`);

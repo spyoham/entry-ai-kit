@@ -2,12 +2,7 @@
 let score = 0, best = 0, left = 0;                      // left: 남은 초
 
 on('objectClick', 'go', function () { scene('게임'); });
-on('scene', 'help', function () {                       // each time the scene begins (the first one: also at the start)
-    if (best > 0) { write(`이번 ${score}점 · 최고 ${best}점`); }
-    waitUntil(!key('space'));
-    waitUntil(key('space'));
-    scene('게임');
-});
+on('scene', 'help', function () { waitUntil(key('space')); scene('게임'); });   // each time the scene begins (the first one: also at the start)
 
 on('scene', 'hero', function () {                       // a new game: everything anew
     score = 0;
@@ -26,9 +21,9 @@ on('scene', 'hero', function () {                       // a new game: everythin
         nextFrame();
     }
     best = Math.max(best, score);
-    popup('끝!', 0, 0, '#ffd23f');
-    soundWait('win');
-    scene('제목');
+    sound('win');
+    ending('끝!', `점수 ${score}점 · 최고 ${best}점`, '다시 하기', '제목으로');   // waits until a button is pressed
+    scene(CHOICE == 1 ? '게임' : '제목');
 });
 on('scene', 'thing', function () {                      // faster and faster
     while (left > 0) { cloneSelf(chance(35) ? 'stone' : 'star'); waitSec(0.25 + left * 0.015); }

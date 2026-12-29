@@ -13,6 +13,8 @@ on('start', 'lid', function () {
         setX(clamp(x(), -100, 100));
     }
 });
+on('start', 'brush', function () { penDown(); for (let i = 1; i < 12; i++) { penColor('#ffb703'); penSize(9); goto(-220 + i * 6, -70 + mod(i, 3) * 4); nextFrame(); } });
+on('start', 'leaf', function () { for (let i = 1; i < 5; i++) { stretchH(-12); nextFrame(); stretchH(12); nextFrame(); } });
 // (for (;;) gives the frame up by itself: the last nextFrame() is left out)
 on('start', 'mover', function () { for (;;) { setX(0); nextFrame(); } });
 // level never goes above 5

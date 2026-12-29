@@ -8,8 +8,8 @@ import { withCounter, COUNTER, SCALE } from './cost.mjs';
 import { search, actionsOf } from './solve.mjs';
 import { STEPS, moment } from './steps.js';
 
-function seeded(seed) {
-    let s = seed >>> 0;
+function seeded(first) {
+    let seed = first, s = seed >>> 0;
     const next = () => {
         s = (s + 0x6d2b79f5) >>> 0;
         let t = s;
@@ -18,6 +18,7 @@ function seeded(seed) {
         return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
     };
     next.again = () => { s = seed >>> 0; };
+    next.use = (other = first) => { seed = other; };
     return next;
 }
 
@@ -83,7 +84,15 @@ export class Run {
         return this;
     }
     /** what to look at, besides mistakes */
-    get hints() { return [...this.solved.flatMap((p, i) => (p.note ? [`${i + 1}번째 t.solve: ${p.note}`] : [])), ...this.seen.values(), ...[...(this.vm.tooManyClones ?? [])].map((id) => `오브젝트 ${id}: 복제본이 360개를 넘어 더 만들어지지 않음 (deleteClone 을 빠뜨렸는지 봅니다)`)]; }
+    get hints() { return [...this.solved.flatMap((p, i) => (p.note ? [`${i + 1}번째 t.solve: ${p.note}`] : [])), ...this.seen.values(), ...[...(this.vm.tooManyClones ?? [])].map((id) => `오브젝트 ${id}: 복제본이 360개를 넘어 더 만들어지지 않음 (deleteClone 을 빠뜨렸는지 봅니다)`), ...this.uneven]; }
+    /** what the pen and the size of an object do that nobody means */
+    get uneven() {
+        const out = [];
+        for (const [id, s] of this.vm.seams ?? []) if (s.n >= 6) out.push(`오브젝트 ${id}: 이어진 굵은 선(굵기 ${Math.round(s.width)})이 ${s.n}곳에서 끊겨 틈이 보임. penColor… 와 penSize 는 부를 때마다 선을 새로 시작함: 선을 시작할 때 한 번만 부르고(그 다음 penDown), 긋는 동안은 goto 만`);
+        const [[id, d], ...more] = [...this.vm.drifted ?? []].sort((a, b) => Math.abs(Math.log(b[1].by)) - Math.abs(Math.log(a[1].by))).concat([[]]);
+        if (d) out.push(`오브젝트 ${id}${more.length > 1 ? ` (그리고 ${more.length - 1}개 더)` : ''}: ${d.wide ? 'stretchW' : 'stretchH'} 로 늘였다가 그만큼 줄였는데 ${d.wide ? '너비' : '높이'}가 처음의 ${Math.round(d.by * 100)} % 가 됨 (지금 크기에 더하는 블록이라 되풀이할수록 어긋남): stretchTo(가로 %, 세로 %) 는 늘 원래 그림에서 셈하므로 어긋나지 않음`);
+        return out;
+    }
     /** runs n frames (stops early when the work stops) */
     frames(n = 1) {
         if (this.did.at(-1)?.[0] === 'tick') this.did.at(-1)[1] += n; else this.did.push(['tick', n]);
@@ -148,8 +157,9 @@ export class Run {
         for (const [a, n] of play) { this._keys(actions[a]); for (let i = 0; i < n && vm.running; i++) vm.tick(); }
         for (const c of this.costOf) vm.globalSet[c.i](0);
     }
-    /** the work from its beginning, as when a person presses stop and start: what was done and set before is gone */
-    restart() {
+    /** the work from its beginning, as when a person presses stop and start: what was done and set before is gone. restart(2): with other random numbers */
+    restart(seed) {
+        this.random.use(seed);
         this.did.length = 0;
         this.passed = this.frame;
         this.kept.push(...this.vm.errors);

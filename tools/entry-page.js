@@ -77,7 +77,8 @@ function press(type, code) {
 const plain = (v) => (typeof v === 'string' && v !== '' && String(Number(v)) === v ? Number(v) : v);
 
 // t.restart(): the engine can only be stopped between two calls of the test. So the test is run again from its
-// beginning, and what it did before gives what it gave the first time, without doing it.
+// beginning, and what it did before gives what it gave the first time, without doing it. The same when the work
+// itself asks for a new start (restart()): the frames that were still to come go on after it.
 const AGAIN = new Error('t.restart');
 function repeatable(run) {
     const SELF = {}, log = [];
@@ -90,16 +91,19 @@ function repeatable(run) {
         return (...a) => {
             if (depth) return v.apply(run, a);
             if (at < log.length) return known();
-            if (k === 'restart') { log.push(SELF); throw AGAIN; }
+            if (k === 'restart') { log.push(SELF); run.seed = a[0]; throw AGAIN; }
             depth++;
-            try { const r = v.apply(run, a); keep(r); return r === run ? t : r; } finally { depth--; }
+            try { const r = v.apply(run, a); keep(r); return r === run ? t : r; } catch (e) {
+                if (e === AGAIN && k !== 'frames' && k !== 'seconds') { log.push(SELF); run.rest = null; }       // (a click or a key that did it is over)
+                throw e;
+            } finally { depth--; }
         };
     } });
     return { t, rewind: () => { at = 0; } };
 }
 
 class RealRun {
-    constructor() { this.spent = []; this.drawn = []; this.frame = 0; this.failed = []; this.shots = []; this.logs = []; this.answers = []; this.at = { x: 0, y: 0 }; this.plays = []; this.solved = 0; this.let = new Map(); }
+    constructor() { this.spent = []; this.drawn = []; this.frame = 0; this.failed = []; this.shots = []; this.logs = []; this.answers = []; this.at = { x: 0, y: 0 }; this.plays = []; this.solved = 0; this.let = new Map(); this.rest = null; this.asked = false; }
     get running() { return E.engine.isState('run'); }
     get errors() { return errors; }
     begin() {
@@ -110,6 +114,7 @@ class RealRun {
         return this;
     }
     frames(n = 1) {
+        if (this.rest !== null) { n = this.rest; this.rest = null; }
         for (let i = 0; i < n && this.running; i++) {
             this.frame++;
             K.move((this.frame * 1000) / (E.FPS || 60));
@@ -122,6 +127,7 @@ class RealRun {
             E.engine.update();
             K.move(K.time);
             this.spent[this.frame] = K.real.now() - t;
+            if (this.asked) { this.asked = false; this.itself = true; this.rest = n - i - 1; throw AGAIN; }
             if (this.frame % 12 === 0) { const d = K.real.now(); E.stage.updateForce(); this.drawn[this.frame] = K.real.now() - d; }
         }
         return this;
@@ -223,7 +229,7 @@ function ownRandom(seed) {
         kept.push([b, f]);
         b.func = function (...a) { const was = Math.random; Math.random = own; try { return f.apply(this, a); } finally { Math.random = was; } };
     }
-    return { again: () => { own = seeded(seed); }, end: () => { for (const [b, f] of kept) b.func = f; Math.random = page; } };
+    return { again: (other = seed) => { own = seeded(other); }, end: () => { for (const [b, f] of kept) b.func = f; Math.random = page; } };
 }
 
 export async function test(address, seed, plays = []) {
@@ -232,6 +238,9 @@ export async function test(address, seed, plays = []) {
     const random = ownRandom(seed);
     const run = new RealRun();
     run.plays = plays;
+    // (Entry stops and starts by promises, which do not come while the test holds the clock)
+    const anew = E.block.restart_project, own = anew.func;
+    anew.func = () => { run.asked = true; return E.STATIC.BREAK; };
     let testError = null;
     K.hold();
     try {
@@ -246,12 +255,13 @@ export async function test(address, seed, plays = []) {
                 await E.engine.toggleStop();
                 E.pressedKeys.length = 0;
                 run.answers.length = 0;
-                random.again();
+                // (a work that starts itself anew goes on with its random numbers)
+                if (run.itself) run.itself = false; else random.again(run.seed);
                 run.begin();
             }
         }
         if (!run.shots.length) run.shot('끝');
-    } catch (e) { testError = e.stack || e.message; } finally { random.end(); K.release(); }
+    } catch (e) { testError = e.stack || e.message; } finally { random.end(); anew.func = own; K.release(); }
     const frame = run.frame;
     if (!E.engine.isState('stop')) await E.engine.toggleStop();
     E.pressedKeys.length = 0;

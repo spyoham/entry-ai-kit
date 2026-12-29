@@ -21,6 +21,8 @@ export const mistakes = [
     ['값을 받지 않는 복제본', "on('start', 'a', function () {\n  cloneOf('t', 1);\n});\non('clone', 't', function () {\n  write('x');\n});\n", /main\.js:2 .*no on\('clone'/],
     ['시작에 매개변수', "on('start', 'a', function (p) {\n  setX(1);\n});\n", /main\.js:1 .*clone/],
     ['key 에 변수', run('  for (const k of L) { if (key(k)) { hide(); } }', 'let L = ["건반", "단추"];\n'), /main\.js:3 .*which keys can that be/],
+    ['시프트와 함께 치는 글자를 키로', "on('key:+', 'a', function () { hide(); });", /main\.js:1 '\+' 는 '=' 키를 시프트와 함께/],
+    ['엔트리가 모르는 키', "on('key:107', 'a', function () { hide(); });", /main\.js:1 엔트리가 알아채지 못하는 키/],
     ['펼친 반복 안의 break', run('  for (const k of ["a", "s"]) { if (key(k)) { break; } }'), /main\.js:2 .*break/],
     ['글자 리스트의 정렬', run('  L.sort();', 'let L = ["나", "가"];\n'), /main\.js:3 .*texts/],
     ['여러 줄짜리 정렬 함수', run('  L.sort((a, b) => { return a - b; });', 'let L = [];\n'), /main\.js:3 .*sort\(\(a, b\) => b - a\)/],

@@ -52,12 +52,7 @@ export default {
 let score = 0, best = 0, left = 0;                      // left: 남은 초
 
 on('objectClick', 'go', function () { scene('게임'); });
-on('scene', 'help', function () {                       // each time the scene begins (the first one: also at the start)
-    if (best > 0) { write(`이번 ${score}점 · 최고 ${best}점`); }
-    waitUntil(!key('space'));
-    waitUntil(key('space'));
-    scene('게임');
-});
+on('scene', 'help', function () { waitUntil(key('space')); scene('게임'); });   // each time the scene begins (the first one: also at the start)
 
 on('scene', 'hero', function () {                       // a new game: everything anew
     score = 0;
@@ -76,9 +71,9 @@ on('scene', 'hero', function () {                       // a new game: everythin
         nextFrame();
     }
     best = Math.max(best, score);
-    popup('끝!', 0, 0, '#ffd23f');
-    soundWait('win');
-    scene('제목');
+    sound('win');
+    ending('끝!', `점수 ${score}점 · 최고 ${best}점`, '다시 하기', '제목으로');   // waits until a button is pressed
+    scene(CHOICE == 1 ? '게임' : '제목');
 });
 on('scene', 'thing', function () {                      // faster and faster
     while (left > 0) { cloneSelf(chance(35) ? 'stone' : 'star'); waitSec(0.25 + left * 0.015); }
@@ -120,9 +115,8 @@ export default function (t) {
     }
     t.hold();
     t.expect(t.get('score') >= 30, '별을 주워도 점수가 오르지 않음: ' + t.get('score')).shot('게임');
-    t.set('left', 0.1).frames(150);
-    t.expect(t.get('best') >= 30, '최고 기록 ' + t.get('best')).shot('끝난 뒤');
-    t.press('space').frames(5);
+    t.set('left', 0.1).frames(60);
+    t.expect(t.get('best') >= 30, '최고 기록 ' + t.get('best')).shot('끝').choose(1).frames(5);
     t.expect(t.get('score') === 0 && t.get('left') > 29, '다시 시작하면 처음부터가 아님');
 }
 >>>>>>>
@@ -162,12 +156,12 @@ for (const k of 'abc') { on(`key:${k}`, 'word', function () { typed = `${typed}$
 - A new game resets every variable and list (`scene('게임')` drops clones by itself).
 
 **Built in** (○ = object id, left out: itself)
-Input: `key('left')` (left right up down space enter shift ctrl esc tab, 'a', '1') `mouseX()` `mouseY()` `mouseDown()` `objectClicked()` `ask(s)` (waits; meanwhile a field covers y -72…-112 and a bubble with s stands over the object; in a game that goes on meanwhile read single keys instead) `answer()` `hideAnswer()` · Time: `timer()` (seconds since `timerStart()`) `timerStart()` `timerReset()` `timerHide()` `dateYear() dateMonth() dateDay() dateHour() dateMin() dateSec()` `nickname()`
+Input: `key('left')` (left right up down space enter shift ctrl esc tab backspace, 'a', '1', '-' '=' '.' '/' …; + is '=' with `key('shift')`; the number pad gives digits and enter only) `mouseX()` `mouseY()` `mouseDown()` `objectClicked()` `ask(s)` (waits; meanwhile a field covers y -72…-112 and a bubble with s stands over the object; in a game that goes on meanwhile read single keys instead) `answer()` `hideAnswer()` · Time: `timer()` (seconds since `timerStart()`) `timerStart()` `timerReset()` `timerHide()` `dateYear() dateMonth() dateDay() dateHour() dateMin() dateSec()` `nickname()`
 Read: `x(○)` `y(○)` `rotation(○)` `direction(○)` `size(○)` `costumeIndex(○)` (from 1) `costumeName(○)` `textOf(○)` `volumeNow()` `touching(○|'mouse'|'wall')` (slow: compare coordinates) `distanceTo(○)`
 Move: `goto(x, y)` `setX` `setY` `moveX(dx)` `moveY(dy)` `move(n)` `gotoObject(○)` `glide(sec, x, y)` `setRotation(deg)` `turn(deg)` `face(-1 or 1, or a speed)` (looks left / right; drawn looking right) `setDirection` `turnDirection` `lookAt(○)` `bounce()`
-Looks: `show()` `hide()` `costume(name or number)` `nextCostume()` `prevCostume()` `setSize(n)` `changeSize(n)` `resetSize()` `stretchW(n)` `stretchH(n)` `flipX()` `flipY()` `effect('color'|'brightness'|'transparency', n)` `addEffect` `clearEffects()` `toFront()` `toBack()` `say(s)` `think(s)` `sayFor(s, sec)` `sayOff()`
+Looks: `show()` `hide()` `costume(name or number)` `nextCostume()` `prevCostume()` `setSize(n)` `changeSize(n)` `resetSize()` `stretchTo(w, h)` (percent of its first size, 100, 100 as drawn: to flip or squash) `flipX()` `flipY()` `effect('color'|'brightness'|'transparency', n)` `addEffect` `clearEffects()` `toFront()` `toBack()` `say(s)` `think(s)` `sayFor(s, sec)` `sayOff()`
 Text box: `write(s)` `append(s)` `textColor('#…')` `textColorHex(expr)`
-Pen: `penDown()` `penUp()` `penColor('#…')` `penColorHex(expr)` `penSize(n)` `changePenSize(n)` `penAlpha(0-100)` `fillColorHex(expr)` `fillStart()` `fillStop()` `stamp()` `eraseAll()` (this object's drawing). Fills cover each other in the order drawn; lines of the same object lie on another layer
+Pen: `penDown()` `penUp()` `penColor('#…')` `penColorHex(expr)` `penSize(n)` `changePenSize(n)` `penAlpha(0-100)` `fillColorHex(expr)` `fillStart()` `fillStop()` `stamp()` `eraseAll()` (this object's drawing). `penColor` and `penSize` begin a new line: call them once, then `penDown()`, then only `goto` (called while drawing they leave gaps in thick lines). Fills cover each other in the order drawn; lines of the same object lie on another layer
 Sound: `sound(name)` `soundWait(name)` `stopSounds()` `volume(0-100)` `changeVolume(n)` `soundSpeed(0.5-2)`
 Flow: `waitSec(s)` `nextFrame()` `waitUntil(cond)` `broadcast(name)` `cloneSelf(…)` `cloneOf(id, …)` `deleteClone()` `deleteAllClones()` `scene(name)` `nextScene()` `prevScene()` `stopThread()` `stopOthers()` `stopObject()` `stopAll()` `restart()` `varShow(v)` `varHide(v)` `listShow(L)` `listHide(L)`
 Values: `rand(a, b)` (whole, b too) `mod(a, b)` `idiv(a, b)` `sqr(x)` `frac(x)` `str(a, b, …)` `strlen(s)` `charAt(s, i)` `substr(s, from, to)` `indexOf(s, t)` `replace(s, old, new)` `countOf(s, t)` `upper lower reverse(s)` `isNumber(v)` `rgb(r, g, b)` `bool(v)`
@@ -175,6 +169,7 @@ Values: `rand(a, b)` (whole, b too) `mod(a, b)` `idiv(a, b)` `sqr(x)` `frac(x)` 
 **Parts** — call them and they are put into the work; do not write them again
 Effects, over everything: `burst(x, y, 'gold')` pieces fly (gold red blue green white purple smoke heart) · `popup('+10', x, y, '#fff')` a text rises · `flash('red')` (white red black)
 Dialogue: `talk('민수', '안녕!', 'smile')` types into a box along the bottom (y below -48) and waits for space or a click · `choose('간다', '안 간다')` 2-4 buttons from the top down, waits, then `CHOICE` is 1, 2 … The speaker's face needs `people: { 민수: { hair: 'spiky', shirt: '#e63946' } }` in work.mjs (options of `pic.person`, the same as for the person who stands on the stage)
+The end: `ending('성공!', `점수 ${n}`, '다시 하기', '제목으로')` darkens the stage, brings down (half a second) a plate with title, result (up to 3 lines) and 1-2 buttons, and waits; then `CHOICE` is 1 or 2
 Numbers: `dist(x1, y1, x2, y2)` `hypot(a, b)` `clamp(v, lo, hi)` `lerp(a, b, t)` `approach(v, target, step)` `angleDiff(from, to)` `randf(a, b)` `chance(percent)` `sign trunc cbrt log2 log10 expo pow` `easeIn easeOut easeInOut easeBack easeBounce(t)` `hsv(h, s, v)` → colour, `pad(n, width)` `clock(sec)` → 1:05, `comma(n)`
 Pen, (x, y) is the middle: `line(x1, y1, x2, y2, color, width)` `fillRect(x, y, w, h, color)` `fillCircle(x, y, r, color)` `fillEllipse(x, y, rx, ry, color)` `fillTri(x1, y1, …, color)` `fillQuad(x1, y1, …, color)` `bar(x, y, w, h, rate, color, back)`
 Tile map (platforms, mazes; `help.mjs 판`): `tilemap(['####', '#P.#'], { size, tiles })` in work.mjs, `tileMoveX` `tileMoveY` `TILE_HIT` `tileAt` `tileSet` `tileSolid` `CAM_X` `CAM_Y`
@@ -187,6 +182,8 @@ Ordinary JavaScript run while building: use loops, `Array.from`, functions, tabl
 - `textBox(id, { text, x, y, fontSize, color, bold, align: 'center' | 'left' | 'right', scene, visible, lineBreak: true, width, height, plate: 260 })` (`lineBreak`: several lines inside width × height; `plate`: a plate of that width behind it, or `{ width, height, color }`, for a text that is always seen)
 - `button(id, { text, x, y, width, height, color, fontSize, scene, visible })` lights up, goes down and clicks by itself; what it does: `on('objectClick', id, …)`. `chosen: 'level == 2'` is marked while that is true (one of several); `text: ['녹음', '멈춤'], state: 'REC + 1'` changes its text.
 - `slider(id, { value: 'SPEED', min: 1, max: 9, step: 1, label: '빠르기', x, y, width, color })` sets a variable of main.js.
+- `row([button(…), button(…), slider(…)], { x: 0, y: -115, gap: 10 })` puts things side by side with equal gaps, the whole centred at x, y; `down: true` one below the other. Use it for every group of buttons, colours, choices: no places to work out.
+- `graph(id, { lines: [{ value: 'count', name: '수', color }, …], title, x, y, width, height, max: 50, every: 0.5, keep: 60, when: 'paused == 0' })` draws variables of main.js over time, with axis, numbers and names, by itself; `per: 'throws'` instead of `every`: a point each time that number grows (a throw, a turn).
 
 **Pictures** (`{ name }` for `costume('name')`; in pictures y grows downward; colours `'#rrggbb'`, `'#rrggbbaa'`, `mix(c1, c2, 0..1)`):
 `pic.svg(w, h, 'SVG inside')` **for everything that is seen**. House style: rounded shapes, one outline of 2-2.5 in a dark shade of the fill, over the large shapes the same shape again with `fill="url(#ball)"` (round) or `url(#top)` (flat) as light, `filter="url(#shadow)"` or `url(#glow)` on a `<g>`, eyes with a white dot. 2-3 pictures make it move. Write a function that gives the picture for a colour or a pose.
@@ -199,15 +196,15 @@ Plain: `pic.rect(w, h, color, { radius, border })` `pic.circle(d, color, { borde
 ## Make it good
 
 - **Never a plain background**; the thing you play brightest, danger red, at most five colours. Things to look at 30-60 large, texts 14 or more and on a plate or a calm place, buttons 30 high or more.
-- **Place things by a plan**: the display along the top (y 105…130), buttons or a line of help along the bottom (y -105…-130), the play between, nothing over another; a square board takes the full height, display and buttons at its sides. Results and the end on a `pic.panel` in the middle or in a scene of their own.
+- **Place things by a plan**: the display along the top (y 105…130), buttons (`row`) or a line of help along the bottom (y -105…-130), the play between, nothing over another; a square board takes the full height, display and buttons at its sides. The end of a round: `ending(…)`; the title scene has only title, buttons and help, not the things of the game.
 - **Whatever happens is seen and heard**: what is pressed, active or hit changes its look (another picture, `effect('brightness', 30)`); a sound for every press, hit, gain and end; `burst` `popup` `flash`; what is given, thrown, poured or bought is drawn and goes there, amounts are a `bar`, not only a number; things move smoothly (`approach`, `lerp`, ease), nothing just appears.
 - A game: title with the controls, easy for 10 seconds, then harder up to a limit; hit areas slightly smaller than the picture, catching areas larger; at the end the result, the best and "again". A tool or simulation: everything can be tried at once, what is chosen is marked, the state is shown, `slider` and `button` to change it, a way back to the start.
 
 ## test.mjs
 
 `export default function (t) { … }`. The same seed always gives the same run. Everything can be chained.
-`t.frames(n)` `t.seconds(s)` `t.press('right', frames)` `t.hold('left', 'space')` (from now on just these; `t.hold()` none) `t.keyDown(k)` `t.keyUp(k)` `t.click('id')` (the third clone seen: `t.click('id', 3)`) `t.click(x, y)` `t.mouse(x, y)` `t.mouseDown(x, y)` `t.mouseUp()` `t.drag(x1, y1, x2, y2, frames)` `t.answer(text)` (types into the open `ask`, or the next one) `t.next()` (reads `talk` on to the next choice, `t.next(1)` one line) `t.choose(2)` `t.restart()` (stop and start) `t.clock(7, 29, 55)` (the time of day from now on; a test begins on 2026-01-01 at 9:00) · `t.get('score')` `t.set('score', 9)` `t.set('CELLS', [1, 2])` `t.list('L')` (from 0) `t.object('id')` → `{ x, y, visible, size, rotation, costume, text, vars, clones: […] }` · `t.expect(condition, 'what is wrong, with the value now')` `t.shot('이름')` `t.log(…)`
-Test what the work must do: it moves, counts, ends, starts again. Messages, clones and scenes act in the next frame: `t.frames(3)` after a click. Wait for things of unknown length with a loop and `t.frames(1)`. To reach a late state set the variables and lists. Keep the state in variables so that the test can see it. `t.shot` at every moment worth seeing.
+`t.frames(n)` `t.seconds(s)` `t.press('right', frames)` `t.hold('left', 'space')` (from now on just these; `t.hold()` none) `t.keyDown(k)` `t.keyUp(k)` `t.click('id')` (the third clone seen: `t.click('id', 3)`) `t.click(x, y)` `t.mouse(x, y)` `t.mouseDown(x, y)` `t.mouseUp()` `t.drag(x1, y1, x2, y2, frames)` `t.answer(text)` (types into the open `ask`, or the next one) `t.next()` (reads `talk` on to the next choice, `t.next(1)` one line) `t.choose(2)` (also the buttons of `ending`) `t.restart()` (stop and start) `t.clock(7, 29, 55)` (the time of day from now on; a test begins on 2026-01-01 at 9:00) · `t.get('score')` `t.set('score', 9)` `t.set('CELLS', [1, 2])` `t.list('L')` (from 0) `t.object('id')` → `{ x, y, visible, size, rotation, costume, text, vars, clones: […] }` · `t.expect(condition, 'what is wrong, with the value now')` `t.shot('이름')` `t.log(…)`
+Test what the work must do: it moves, counts, ends, starts again. A game also with a careless play: it must end worse than a good one, or it is no game. Messages, clones and scenes act in the next frame: `t.frames(3)` after a click. Wait for things of unknown length with a loop and `t.frames(1)`. To reach a late state set the variables and lists. Keep the state in variables so that the test can see it. `t.shot` at every moment worth seeing.
 `t.solve({ keys, goal, lost, progress, who })` tries keys thousands of times: can a level be finished at all? (`help.mjs solve`)
 
 ## Speed

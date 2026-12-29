@@ -19,8 +19,22 @@ on('scene', 'sky', function () { begun += 1; });
 on('start', 'own', function () { started += 1; });
 on('scene', 'own', function () { came += 1; });
 on('scene', 'sky2', function () { word = '둘째'; });
+// 크기: stretchTo 는 되풀이해도 어긋나지 않고, 복제본의 처음 크기는 복제될 때의 크기
+let SIZES = [];
+on('start', 'leaf', function () {
+    for (let i = 1; i <= 30; i++) { stretchTo(i * 3, 110 - i); }
+    stretchTo(50, 200);
+    SIZES.push(size());
+    stretchTo(100, 100);
+    SIZES.push(size());
+    setSize(25); cloneSelf(); setSize(100); cloneSelf();
+});
+on('clone', 'leaf', function () { SIZES.push(size()); setSize(60); resetSize(); SIZES.push(size()); });
+on('objectClick', 'anew', function () { restart(); });
 // 시각과 초시계, 그리고 한 바퀴에 한 프레임 (끝의 nextFrame() 은 빠짐)
-let now = '', passed = 0, rounds = 0, odd = 0, heard = 0;
+let now = '', passed = 0, rounds = 0, odd = 0, heard = 0, taps = 0;
+on('key:up', 'wall', function () { for (let i = 1; i <= 25; i++) { taps += 1; nextFrame(); } });
+on('key:left', 'wall', function () { taps = 0; nextFrame(); nextFrame(); taps = 3; });
 on('key:up', 'wall', function () { soundWait('click'); heard += 1; });
 on('scene', 'wall', function () {
     timerStart();

@@ -30,7 +30,9 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
     const errors = [];
     const warnings = [];
     const lineOf = (node) => node?.loc?.start?.line ?? 0;
-    const note = (line, message) => { if (!errors.some((e) => e.line === line && e.message === message)) errors.push({ line, message }); };
+    // (a line inside a loop that is written out makes the same mistake with other numbers and names: told once)
+    const alike = (m) => m.replace(/\d+/g, '#').replace(/'[^']*'/g, "''");
+    const note = (line, message) => { if (!errors.some((e) => e.line === line && (e.message === message || (/\d/.test(message) && alike(e.message) === alike(message))))) errors.push({ line, message }); };
     const err = (node, msg) => { const e = new Error(msg); e.line = lineOf(node) || curLine; throw e; };
     const warn = (node, message) => { const line = lineOf(node); if (!warnings.some((w) => w.line === line && w.message === message)) warnings.push({ line, message }); };
     /** runs f; a mistake in it is noted and the rest of the program still looked at */

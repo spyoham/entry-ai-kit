@@ -9,8 +9,7 @@ export default function (t) {
     }
     t.hold();
     t.expect(t.get('score') >= 30, '별을 주워도 점수가 오르지 않음: ' + t.get('score')).shot('게임');
-    t.set('left', 0.1).frames(150);
-    t.expect(t.get('best') >= 30, '최고 기록 ' + t.get('best')).shot('끝난 뒤');
-    t.press('space').frames(5);
+    t.set('left', 0.1).frames(60);
+    t.expect(t.get('best') >= 30, '최고 기록 ' + t.get('best')).shot('끝').choose(1).frames(5);
     t.expect(t.get('score') === 0 && t.get('left') > 29, '다시 시작하면 처음부터가 아님');
 }

@@ -1,4 +1,7 @@
-let right = 0, asked = 0, last = '';
+let right = 0, asked = 0, last = '', signs = '', held = 0;
+// 기호 키와 지우기 키, 시프트와 함께 누른 것
+for (const k of ['-', '=', '.', '/', ';', '[', 'backspace', 'enter']) { on(`key:${k}`, 'hiddenOne', function () { signs = `${signs}${k == '=' && key('shift') ? '+' : k} `; }); }
+on('scene', 'hiddenOne', function () { for (;;) { if (key('-') && key('9')) { held += 1; } } });
 let DRAWN = [], ORDER = [1, 2, 3, 4, 5, 6, 7, 8];
 on('start', 'q', function () {
     for (let i = 0; i < 12; i++) { DRAWN.push(rand(1, 100)); }

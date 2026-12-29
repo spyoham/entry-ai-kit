@@ -165,7 +165,7 @@ export function makeOps(vm) {
         const c = new Entity(target, true);
         c.x = src.x; c.y = src.y; c.regX = src.regX; c.regY = src.regY;
         c.scaleX = src.scaleX; c.scaleY = src.scaleY;
-        c.scaleOriginX = src.scaleOriginX; c.scaleOriginY = src.scaleOriginY;
+        c.scaleOriginX = src.scaleX; c.scaleOriginY = src.scaleY;     // (resetSize of a clone: as it was when cloned)
         c.rotation = src.rotation; c.direction = src.direction;
         c.width = src.width; c.height = src.height; c.visible = src.visible; c.flip = src.flip;
         c.picture = src.picture; c.hsv = src.hsv; c.brightness = src.brightness; c.alpha = src.alpha;
@@ -465,8 +465,13 @@ export function makeOps(vm) {
         const scale = Math.max(1, size + v) / size;
         if (dimension === 'WIDTH') e.scaleX *= scale;
         else e.scaleY *= scale;
+        // (for the check) what was added is taken away again, but the size is not what it was: it goes wrong bit by bit
+        const p = ((e.pulled ??= {})[dimension] ??= { sum: 0, by: 1 });
+        p.sum += v;
+        p.by *= scale;
+        if (Math.abs(p.sum) < 0.01 && Math.abs(p.by - 1) > 0.03) (vm.drifted ??= new Map()).set(e.target.id, { by: p.by, wide: dimension === 'WIDTH' });
     };
-    O.resetSize = (e) => { e.scaleX = e.scaleOriginX; e.scaleY = e.scaleOriginY; };
+    O.resetSize = (e) => { e.scaleX = e.scaleOriginX; e.scaleY = e.scaleOriginY; e.pulled = null; };
     O.setScalePercent = (e, v) => {
         const s = Math.max(v, 1) / 100;
         e.scaleX = (e.scaleX < 0 ? -1 : 1) * Math.abs(e.scaleOriginX) * s;
@@ -613,7 +618,17 @@ export function makeOps(vm) {
             const q = b.last * 10;
             f[o + 4] = f[q]; f[o + 5] = f[q + 1];
             f[q + 6] = x; f[q + 7] = y;
-        } else { f[o + 4] = x0; f[o + 5] = y0; }
+        } else {
+            f[o + 4] = x0; f[o + 5] = y0;
+            // (for the check) a thick line begun anew just where one like it ended: they are not joined, a gap shows
+            const q = o - 10;
+            if (q >= 0 && b.thickness >= 4 && f[q + 2] === Math.fround(x0) && f[q + 3] === Math.fround(y0) && f[q + 8] === Math.fround(b.thickness) && layer.u[q + 9] === packColor(b)) {
+                const s = (vm.seams ??= new Map()).get(e.target.id) ?? { n: 0, width: 0 };
+                s.n++;
+                s.width = Math.max(s.width, b.thickness);
+                vm.seams.set(e.target.id, s);
+            }
+        }
         f[o + 8] = b.thickness;
         layer.u[o + 9] = packColor(b);
         b.last = layer.count++;

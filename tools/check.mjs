@@ -1,8 +1,9 @@
 // Builds a work, runs it the way its test.mjs says and tells what happened: mistakes, errors, variables,
 // where every object is. The pictures the test takes (t.shot) come out as one sheet, out/<name>.png.
 // Then it is played at random for a while (tools/wild.mjs): nothing a player does may stop it.
-//   node tools/check.mjs works/<name> [--fast] [--frames 180] [--seed 1] [--all]
-// --fast: without the pictures and the random play. --all: every value, also when the test passes. Part of the Entry AI kit. Made by spyoham.
+//   node tools/check.mjs works/<name> [--fast] [--frames 180] [--seed 1] [--all] [--test works/<name>/tune.mjs]
+// --fast: without the pictures and the random play. --all: every value, also when the test passes. --test: that file in place of
+// test.mjs (to try many numbers and see a table). Part of the Entry AI kit. Made by spyoham.
 import fs from 'node:fs';
 import path from 'node:path';
 import url from 'node:url';
@@ -91,7 +92,7 @@ if (process.argv[1] && import.meta.url === url.pathToFileURL(path.resolve(proces
     checkCredit();
     const args = process.argv.slice(2);
     const opt = (k, d) => { const i = args.indexOf('--' + k); return i >= 0 ? args[i + 1] : d; };
-    const target = args.find((a, i) => !a.startsWith('--') && !['--frames', '--seed'].includes(args[i - 1]));
+    const target = args.find((a, i) => !a.startsWith('--') && !['--frames', '--seed', '--test'].includes(args[i - 1]));
     // the same work once more (edit.mjs has checked it): what it said then
     const last = path.join(ROOT, 'out', '.cache', 'checked.json'), asked = args.filter((a) => a !== '--again');
     let sign = null;
@@ -103,8 +104,9 @@ if (process.argv[1] && import.meta.url === url.pathToFileURL(path.resolve(proces
     try { built = await buildWork(target); } catch (e) { report(e); }
     for (const w of built.warnings) console.log('주의: ' + w);
     console.log(`빌드: ${path.relative(process.cwd(), built.file)} (블록 ${built.stats.blocks}, 변수 ${built.stats.variables}, 리스트 ${built.stats.lists}, 함수 ${built.stats.functions}, ${(built.stats.bytes / 1024).toFixed(1)} KB)`);
-    const file = path.join(built.dir, 'test.mjs');
+    const file = path.resolve(opt('test', path.join(built.dir, 'test.mjs')));
     const testFile = fs.existsSync(file) ? file : null;
+    if (!testFile && args.includes('--test')) { console.error(`--test 의 파일이 없습니다: ${file}`); process.exit(1); }
     const o = { frames: Number(opt('frames', 180)), seed: Number(opt('seed', 1)), all: args.includes('--all'), quiet: built.quiet, added: built.added };
     o.plays = await plays(built, testFile, o) ?? undefined;
     let r = args.includes('--fast') ? { why: '' } : await withPictures(built, testFile, o);

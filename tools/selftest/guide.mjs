@@ -13,14 +13,15 @@ export function checkGuide() {
     const text = fs.readFileSync(path.join(ROOT, 'AGENTS.md'), 'utf8');
     const bad = [];
     const has = (n) => new RegExp(`(?<![\\w$])${n}(?![\\w$])`).test(text);
-    for (const n of Object.keys(BUILTINS)) if (!has(n)) bad.push(`내장 함수 ${n} 이 없음`);
+    const unsaid = ['stretchW', 'stretchH'];            // (they add to the size it has now, so that they drift: stretchTo is told instead)
+    for (const n of Object.keys(BUILTINS)) if (!has(n) && !unsaid.includes(n)) bad.push(`내장 함수 ${n} 이 없음`);
     for (const [n, p] of partIndex()) if (p.kind === 'function' && p.file !== '3d.js' && !has(n)) bad.push(`부품 ${n} 이 없음`);
     for (const n of Object.keys(pic)) if (n !== 'blank' && !text.includes(`pic.${n}(`)) bad.push(`pic.${n} 이 없음`);
     for (const n of Object.keys(JSON.parse(fs.readFileSync(path.join(ROOT, 'tools/sfx/list.json'), 'utf8')))) if (!has(n)) bad.push(`소리 ${n} 이 없음`);
-    for (const n of Object.keys(EXTRAS)) if (!text.includes(`${n}(`)) bad.push(`부품 ${n} 이 없음`);
+    for (const n of [...Object.keys(EXTRAS), 'sprite', 'textBox', 'button', 'slider', 'row', 'graph', 'tilemap', 'views']) if (!text.includes(`${n}(`)) bad.push(`부품 ${n} 이 없음`);
     const about3d = fs.readFileSync(path.join(ROOT, 'docs/07-3D.md'), 'utf8');
     for (const n of Object.keys(model)) if (!['Model', 'actor'].includes(n) && !new RegExp(`(?<!\\w)${n}(?!\\w)`).test(about3d)) bad.push(`docs/07: model.${n} 이 없음`);
-    for (const n of Object.getOwnPropertyNames(Run.prototype)) if (!/^(_.*|constructor|begin|look|hints|explained|back|play|summary|errors|frame|running|ran|missing)$/.test(n) && !text.includes(`t.${n}(`)) bad.push(`t.${n} 이 없음`);
+    for (const n of Object.getOwnPropertyNames(Run.prototype)) if (!/^(_.*|constructor|begin|look|hints|uneven|explained|back|play|summary|errors|frame|running|ran|missing)$/.test(n) && !text.includes(`t.${n}(`)) bad.push(`t.${n} 이 없음`);
     // the lists of functions: `name(...)` must be there
     const lists = text.slice(text.indexOf('**Built in**'), text.indexOf('## work.mjs'));
     for (const [, n] of lists.matchAll(/`(\w+)\(/g)) if (!Object.hasOwn(BUILTINS, n) && !partIndex().has(n) && !Object.hasOwn(EXTRAS, n) && n !== 'tilemap') bad.push(`없는 함수 ${n} 이 적혀 있음`);

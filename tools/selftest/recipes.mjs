@@ -64,7 +64,7 @@ const TRY = {
 export async function checkRecipes() {
     const text = fs.readFileSync(path.join(ROOT, 'docs/09-만드는-법.md'), 'utf8').replace(/\r\n/g, '\n');
     const bad = [];
-    let ran = 0;
+    let ran = 0, main = '';                     // main: the last code for main.js, on which a table of numbers is tried
     for (const section of text.split(/^(?=## )/m).slice(1)) {
         const word = section.match(/^## ([^:]+)/)[1];
         for (const [, kind, code] of section.matchAll(/```js ?(\w*)\n([\s\S]*?)```/g)) {
@@ -81,11 +81,18 @@ export async function checkRecipes() {
                 }
                 const o = TRY[word];
                 if (!o) { bad.push(`${word}: 시험이 없음`); continue; }
-                fs.writeFileSync(path.join(dir, 'main.js'), `${code}\n${o.more ?? ''}\n`);
+                if (kind !== 'tune') main = code;
+                fs.writeFileSync(path.join(dir, 'main.js'), `${main}\n${o.more ?? ''}\n`);
                 fs.writeFileSync(path.join(dir, 'work.mjs'), `import { sprite, textBox, pic, notes } from ${JSON.stringify(KIT)};\nexport default { name: 'x', scenes: ${JSON.stringify(o.scenes ?? ['장면 1'])}, people: ${JSON.stringify(o.people ?? {})}, objects: [${o.objects.join(', ')}] };\n`);
                 const built = await buildWork(dir, { out: path.join(dir, 'x.ent') });
                 const run = new Run(await loadEnt(built.file), { trace: true });
-                o.test(run, same);
+                if (kind === 'tune') {
+                    fs.writeFileSync(path.join(dir, 'tune.mjs'), code);
+                    const { log } = console, table = [];
+                    console.log = (...x) => table.push(x.join(' '));
+                    try { (await import(url.pathToFileURL(path.join(dir, 'tune.mjs')).href)).default(run); } finally { console.log = log; }
+                    same([table.length, new Set(table.map((l) => l.replace(/.*\): /, ''))).size > 2, table.every((l) => !/NaN|undefined/.test(l))], [6, true, true], '수 맞추는 표 ' + table);
+                } else o.test(run, same);
                 same([built.warnings, run.explained(built), run.failed], [[], [], []], '알림과 오류');
                 ran++;
             } catch (e) { bad.push(`${word}: ${e.stack ?? e.message}`); } finally { fs.rmSync(dir, { recursive: true, force: true }); }

@@ -1,4 +1,4 @@
-// Parts that need objects of their own: a work calls burst(...), popup(...), flash(...), talk(...) or choose(...), and the
+// Parts that need objects of their own: a work calls burst(...), popup(...), flash(...), talk(...), choose(...) or ending(...), and the
 // objects and the code for them are put in front of the scenes where it is called.
 // Part of the Entry AI kit. Made by spyoham.
 import { visit } from './lower.mjs';
@@ -13,6 +13,7 @@ export const EXTRAS = {
     flash: ["flash(color = 'white', strength = 60)", '화면이 번쩍임. color: white red black'],
     talk: ["talk(who, text, face = '')", "말 상자에 한 글자씩 나오고, 읽는 사람이 스페이스·엔터·클릭으로 넘길 때까지 기다림. who가 ''면 이름 없이. face: calm smile laugh sad angry surprised wink sleep worried (work.mjs 의 people 에 있는 사람일 때 얼굴 그림이 나옴)"],
     choose: ["choose(a, b, c = '', d = '')", '고를 것 2~4개를 보이고 고를 때까지 기다림 (클릭이나 숫자 키). 고른 번호는 CHOICE'],
+    ending: ["ending(title, text = '', a = '다시 하기', b = '')", "끝 화면: 어두워지고 결과 판이 내려와 단추를 누를 때까지 기다림 (스페이스는 첫 단추). 그 다음에 scene('게임') 처럼 이어 감. 단추가 둘이면 누른 번호는 CHOICE"],
 };
 const FACES = ['calm', 'smile', 'laugh', 'sad', 'angry', 'surprised', 'wink', 'sleep', 'worried'];
 
@@ -125,8 +126,7 @@ function flash(color = 'white', strength = 60) { FX_FLASH_COLOR = color; FX_FLAS
 ` }),
     },
     choose: {
-        code: `let CHOICE = 0;
-let TALK_PICKS = ['1', '2', '3', '4'];
+        code: `let TALK_PICKS = ['1', '2', '3', '4'];
 let TALK_COUNT = 0;
 // 고를 것을 보이고 고를 때까지 기다림. 고른 번호는 CHOICE
 function choose(a, b, c = '', d = '') {
@@ -170,6 +170,115 @@ on(['start', 'scene'], 'talk${n}_pick', function () {
     for (;;) {
         for (const [k, n] of [['1', 1], ['2', 2], ['3', 3], ['4', 4]]) { if (key(k) && TALK == 2 && n <= TALK_COUNT) { CHOICE = n; } }
         if (CHOICE != was) { was = CHOICE; if (was > 0) { sound('select'); } }
+    }
+});
+`,
+        }),
+    },
+    ending: {
+        code: `let END_TITLE = '', END_TEXT = '';
+let END_PICKS = ['', ''];
+let END_ON = 0, END_NO = 0;
+let END_Y = 0;
+// 끝 화면: 어두워지고 결과 판이 내려옴. 단추를 누를 때까지 기다림. 누른 번호는 CHOICE
+function ending(title, text = '', a = '다시 하기', b = '') {
+    if (END_ON == 0) {                      // (이미 떠 있으면 함께 기다림)
+        END_TITLE = title;
+        END_TEXT = text;
+        END_PICKS[1] = a;
+        END_PICKS[2] = b;
+        END_Y = 240;
+        CHOICE = 0;
+        END_NO += 1;
+        END_ON = 1;
+    }
+    let mine = END_NO;
+    waitUntil(CHOICE > 0 || END_NO > mine);
+    if (END_NO == mine) { END_ON = 0; }
+}
+`,
+        scene: (n, scene) => ({
+            objects: [
+                textBox(`end${n}_label`, { name: '끝 단추의 글', text: '', fontSize: 17, bold: true, color: '#ffffff', visible: false, scene }),
+                sprite(`end${n}_pick`, { name: '끝 단추', visible: false, scene, sounds: [sfx('select')], pictures: buttonPictures('', { width: 128, height: 40, color: '#2a9d5c' }).slice(0, 2) }),
+                textBox(`end${n}_text`, { name: '끝 글', text: '', width: 286, height: 72, lineBreak: true, fontSize: 18, bold: true, color: '#22263a', visible: false, scene }),
+                textBox(`end${n}_title`, { name: '끝 제목', text: '', fontSize: 26, bold: true, color: '#ffffff', visible: false, scene }),
+                sprite(`end${n}_box`, { name: '끝 판', visible: false, scene, pictures: [svgPicture(328, 196, `<g filter="url(#shadow)"><rect x="6" y="4" width="316" height="182" rx="16" fill="#fffdf5"/></g>
+<path d="M6 52 V20 a16 16 0 0 1 16 -16 H306 a16 16 0 0 1 16 16 V52 z" fill="#4f80ff"/><path d="M6 52 V20 a16 16 0 0 1 16 -16 H306 a16 16 0 0 1 16 16 V52 z" fill="url(#top)"/>
+<rect x="6" y="4" width="316" height="182" rx="16" fill="none" stroke="#24408f" stroke-width="2.6"/>`, { name: 'ending' })] }),
+                sprite(`end${n}_shade`, { name: '어두운 막', visible: false, scene, pictures: [pic.rect(480, 270, '#0b0f22', { name: 'shade' })] }),
+            ],
+            source: `on(['start', 'scene'], 'end${n}_label', function () {
+    END_ON = 0;
+    for (let i = 1; i <= 2; i++) { cloneSelf(i); }
+    let t = 0;
+    let held = 1;
+    for (;;) {
+        if (END_ON == 1) {
+            if (t == 0) { held = 1; }
+            t = Math.min(t + 60 / FPS, 26);
+            END_Y = 240 * (1 - easeOut(t / 26));            // 판이 위에서 내려옴
+            let press = key('space') || key('enter') || key('1') || key('2');
+            if (t >= 26 && press && held == 0) { CHOICE = key('2') && END_PICKS[2] != '' ? 2 : 1; }
+            held = press;
+        } else { t = 0; }
+    }
+});
+on('clone', 'end${n}_label', function (n) {
+    let seen = 0;
+    for (;;) {
+        if (END_ON == 1 && END_PICKS[n] != '') {
+            if (seen == 0) { seen = 1; write(END_PICKS[n]); show(); }
+            goto(END_PICKS[2] == '' ? 0 : n * 140 - 210, -56 + END_Y);
+        } else if (seen == 1) { seen = 0; hide(); }
+    }
+});
+on('clone', 'end${n}_pick', function (n) {
+    let seen = 0, look = 1;
+    for (;;) {
+        if (END_ON == 1 && END_PICKS[n] != '') {
+            if (seen == 0) { seen = 1; show(); }
+            goto(END_PICKS[2] == '' ? 0 : n * 140 - 210, -57 + END_Y);
+            let now = Math.abs(mouseX() - x()) < 64 && Math.abs(mouseY() - y()) < 20 ? 2 : 1;
+            if (now != look) { look = now; costume(look); }
+        } else if (seen == 1) { seen = 0; hide(); }
+    }
+});
+on('objectClick', ['end${n}_label', 'end${n}_pick'], function () { if (END_ON == 1 && END_Y < 9) { CHOICE = x() > 30 ? 2 : 1; } });
+on(['start', 'scene'], 'end${n}_pick', function () {
+    for (let i = 1; i <= 2; i++) { cloneSelf(i); }
+    for (;;) { waitUntil(END_ON == 1); waitUntil(CHOICE > 0 || END_ON == 0); sound('select'); waitUntil(END_ON == 0); }
+});
+on(['start', 'scene'], 'end${n}_text', function () {
+    let seen = 0, rows = 1;
+    for (;;) {
+        if (END_ON == 1) {
+            if (seen == 0) { seen = 1; write(str(END_TEXT, ' ')); rows = clamp(Math.ceil(strlen(END_TEXT) * 13 / 280), 1, 3); show(); }
+            goto(0, 7 - (3 - rows) * 11 + END_Y);           // 글이 한두 줄이면 가운데로
+        } else if (seen == 1) { seen = 0; hide(); }
+    }
+});
+on(['start', 'scene'], 'end${n}_title', function () {
+    let seen = 0;
+    for (;;) {
+        if (END_ON == 1) { if (seen == 0) { seen = 1; write(str(END_TITLE, ' ')); show(); } goto(0, 73 + END_Y); }
+        else if (seen == 1) { seen = 0; hide(); }
+    }
+});
+on(['start', 'scene'], 'end${n}_box', function () {
+    let seen = 0;
+    for (;;) {
+        if (END_ON == 1) { if (seen == 0) { seen = 1; show(); } goto(0, END_Y); }
+        else if (seen == 1) { seen = 0; hide(); }
+    }
+});
+on(['start', 'scene'], 'end${n}_shade', function () {
+    let dark = 0;
+    for (;;) {
+        if (END_ON == 1) {
+            if (dark == 0) { show(); }
+            if (dark < 60) { dark = Math.min(60, dark + 200 / FPS); effect('transparency', 100 - dark); }
+        } else if (dark > 0) { dark = 0; hide(); }
     }
 });
 `,
@@ -274,8 +383,9 @@ export function extrasFor({ ast, own, scripts }, work) {
         if (faces.length) out.data.TALK_FACES = faces.map((p) => p.name);
     }
     if (where.talk.size || where.choose.size) out.source += 'let TALK = 0;\n';
+    if (where.choose.size || where.ending.size) out.source += 'let CHOICE = 0;\n';
     // (popup before burst before the box: what comes first lies in front)
-    for (const name of ['popup', 'burst', 'flash', 'choose', 'talk']) {
+    for (const name of ['popup', 'burst', 'flash', 'ending', 'choose', 'talk']) {
         if (!where[name].size) continue;
         const { code } = PARTS[name];
         out.source += typeof code === 'function' ? code(faces) : code;

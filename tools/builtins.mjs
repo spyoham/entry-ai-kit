@@ -67,16 +67,26 @@ export const WAITS = new Set(['waitSec', 'nextFrame', 'waitUntil', 'ask', 'sayFo
 export const TEXTS = new Set(['str', 'charAt', 'substr', 'replace', 'upper', 'lower', 'reverse', 'rgb', 'nickname', 'costumeName', 'textOf']);
 
 export const KEYS = { left: 37, up: 38, right: 39, down: 40, space: 32, enter: 13, shift: 16, ctrl: 17, alt: 18, esc: 27, tab: 9, backspace: 8 };
-/** 'left', 'space', 'a', '7', 39 or '39' -> Entry's number of the key */
+const SIGNS = { ';': 186, '=': 187, ',': 188, '-': 189, '.': 190, '/': 191, '`': 192, '[': 219, '\\': 220, ']': 221, "'": 222 };
+// what is typed with shift, and the key it is on
+const SHIFTED = { '+': '=', '*': '8', '(': '9', ')': '0', _: '-', '!': '1', '@': '2', '#': '3', $: '4', '%': '5', '^': '6', '&': '7', ':': ';', '"': "'", '<': ',', '>': '.', '?': '/', '~': '`', '{': '[', '}': ']', '|': '\\' };
+// the keys Entry can tell apart at all (its KeyboardCode.codeToKeyCode): those of the number pad come as the ordinary digits
+const known = (n) => (n >= 48 && n <= 57) || (n >= 65 && n <= 90) || (n >= 33 && n <= 40) || n === 45 || n === 46 || Object.values(KEYS).includes(n) || Object.values(SIGNS).includes(n);
+/** 'left', 'space', 'a', '7', '-', 39 or '39' -> Entry's number of the key */
 export function keyCode(k) {
-    if (typeof k === 'number') return k;
     const s = String(k);
-    if (/^\d\d+$/.test(s)) return Number(s);
+    if (typeof k === 'number' || /^\d\d+$/.test(s)) {
+        const n = Number(s);
+        if (known(n)) return n;
+        throw new Error(n >= 96 && n <= 105 ? `숫자판의 숫자는 엔트리에 위쪽 숫자 키와 같게 들어옵니다: 번호 ${n} 대신 '${n - 96}'` : `엔트리가 알아채지 못하는 키 (번호 ${n}): 숫자판의 + - * / . 와 F1~F12 는 눌러도 아무 일이 없습니다. 위쪽의 '=' '-' '/' '.' 이나 글자 키를 씁니다`);
+    }
+    if (s in SIGNS) return SIGNS[s];
+    if (s in SHIFTED) throw new Error(`'${s}' 는 '${SHIFTED[s]}' 키를 시프트와 함께 누른 것입니다: 키는 '${SHIFTED[s]}' 로 쓰고 그 안에서 if (key('shift')) { … } 로 가릅니다 (시험: t.keyDown('shift').press('${SHIFTED[s]}').keyUp('shift'))`);
     if (s.toLowerCase() in KEYS) return KEYS[s.toLowerCase()];
     if (s === ' ') return 32;
     if (/^arrow(left|right|up|down)$/i.test(s)) return KEYS[s.slice(5).toLowerCase()];
     if (/^[a-z0-9]$/i.test(s)) return s.toUpperCase().charCodeAt(0);
-    throw new Error(`모르는 키 '${k}' (left, up, right, down, space, enter, shift, ctrl, alt, esc, tab, backspace, 글자나 숫자 하나, 또는 키 번호)`);
+    throw new Error(`모르는 키 '${k}' (left, up, right, down, space, enter, shift, ctrl, alt, esc, tab, backspace, 글자나 숫자 하나, - = . , / ; [ ] 따위)`);
 }
 
 // what a JavaScript habit should have been

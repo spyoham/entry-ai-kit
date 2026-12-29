@@ -13,6 +13,9 @@ export function moment(from, a, m = 0, s = 0) {
 /** the day and time at which every test begins, on every computer */
 export const BEGINS = () => new Date(2026, 0, 1, 9).getTime();
 
+/** a variable that may not be there */
+const known = (t, name) => { try { return t.get(name); } catch { return undefined; } };
+
 export const STEPS = {
     /** holds exactly these keys from now on: hold('left'), hold('left', 'space'), hold() lets all go */
     hold(...keys) {
@@ -37,13 +40,15 @@ export const STEPS = {
         }
         return this;
     },
-    /** chooses the k-th thing of choose() */
+    /** chooses the k-th thing of choose(), or presses the k-th button of ending() */
     choose(k) {
-        for (let i = 0; i < 150 && this.get('TALK') !== 2; i++) this.frames(1);
-        if (this.get('TALK') !== 2) { this.failed.push(`t.choose(${k}): 고를 것이 나오지 않음`); return this; }
+        const there = () => known(this, 'TALK') === 2 || (known(this, 'END_ON') === 1 && known(this, 'END_Y') === 0);
+        for (let i = 0; i < 150 && !there(); i++) this.frames(1);
+        if (!there()) { this.failed.push(`t.choose(${k}): 고를 것이 나오지 않음`); return this; }
+        const end = known(this, 'TALK') !== 2, count = end ? (known(this, 'END_PICKS')?.[1] ? 2 : 1) : known(this, 'TALK_COUNT');
         this.press(String(k), 1);
         this.frames(3);
-        if (this.get('CHOICE') !== k) this.failed.push(`t.choose(${k}): 고를 것이 ${this.get('TALK_COUNT')}개뿐임`);
+        if (k > count || (!end && this.get('CHOICE') !== k)) this.failed.push(`t.choose(${k}): 고를 것이 ${count}개뿐임`);
         return this;
     },
     /** presses the pointer at (x, y) for n frames and lets go. Or click('go'): on that object; click('card', 3): on the third one that is seen, with its clones */

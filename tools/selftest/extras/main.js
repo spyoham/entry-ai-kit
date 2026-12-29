@@ -30,4 +30,11 @@ on('scene', 'back', function () {
     talk('마녀', '호호호, 길을 잃었구나!', 'laugh');
     choose('도망간다', '도와 달라고 한다', '울음을 터뜨린다');
     if (CHOICE == 2) { talk('마녀', '그래, 따라오렴.', 'smile'); end = 2; } else { talk('민수', '으아아!', 'surprised'); end = 1; }
+    ending('끝!', `${end}번째 결말 · 걸음 ${steps}`);
+    ending('정말 끝', '처음부터 다시 하거나, 제목으로 돌아가서 다른 것을 고를 수 있습니다.', '다시', '제목으로');
+    last = CHOICE;
+    if (CHOICE == 2) { scene('제목'); }
 });
+let last = 0, late = 0;
+// 이미 떠 있는 끝 화면을 다른 곳에서 또 부르면 함께 기다림
+on('scene', 'back', function () { waitUntil(END_ON == 1); waitSec(0.1); ending('늦은 끝', '보이면 안 됨'); late += 1; });

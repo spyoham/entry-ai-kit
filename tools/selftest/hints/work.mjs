@@ -15,6 +15,13 @@ export default {
         sprite('tall', { x: 150, y: 78, pictures: [pic.panel(130, 90, { color: '#1b1b3a' })] }),
         textBox('titled', { text: '제목 아래의 글', x: 150, y: -70, fontSize: 15, color: '#ffffff' }),
         sprite('named', { x: 150, y: -60, pictures: [pic.panel(130, 90, { color: '#1b1b3a', title: '제목' })] }),
+        // a text that runs into the title of its plate, one that is higher than its plate
+        textBox('banded', { text: '띠에 걸친 글', x: -172, y: 1, fontSize: 14, color: '#ffffff' }),
+        sprite('board', { x: -172, y: -14, pictures: [pic.panel(106, 80, { color: '#1b1b3a', title: '기록' })] }),
+        textBox('highest', { text: '오류', x: 20, y: 60, fontSize: 30, bold: true, color: '#ffffff', plate: { width: 100, height: 30, color: '#1b1b3a' } }),
+        // a pen that begins its thick line anew in every frame, a leaf that is squashed and pulled by the same number again and again
+        sprite('brush', { x: -220, y: -70 }),
+        sprite('leaf', { x: -190, y: -115, pictures: [pic.circle(24, '#80ed99')] }),
         // (one that code moves stays where it is: 'lost' is hidden behind it)
         sprite('mover', { pictures: [pic.rect(480, 270, '#20243a')] }),
         sprite('lost', { pictures: [pic.circle(40, '#e63946')] }),

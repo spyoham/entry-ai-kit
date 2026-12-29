@@ -77,7 +77,7 @@ export const pic = {
      */
     svg: (w, h, markup, { name = 'svg' } = {}) => Object.assign(svgPicture(w, h, markup, { name }), { covers: filled(w, h, markup) }),
     /** large letters as a picture (a title, a sign): { size, color, gradient: [upper, lower], outline, outlineWidth, shadow, bold }. \n makes lines */
-    text: (text, options) => Object.assign(textPicture(text, options), { words: true }),
+    text: (text, options) => Object.assign(textPicture(text, options), { words: true, about: [wide(text, options?.size ?? 40) + 12, String(text).split('\n').length * (options?.size ?? 40) * 1.2] }),
     /** a rounded plate for texts to stand on: { color, border, radius, title, titleColor } */
     panel: (w, h, options) => Object.assign(panel(w, h, options), { plate: true }),
     /**
@@ -197,7 +197,10 @@ ${noise ? `on('objectClick', '${id}', function () { sound('${noise}'); });\n` : 
  * A slider that sets a variable of main.js while the work runs: slider('fast', { value: 'SPEED', min: 1, max: 10, step: 1, label: '속도', x, y, width, color, scene }).
  * It begins where the variable is. Gives three objects (put them into objects as they come).
  */
-export function slider(id, { value, min = 0, max = 10, step = 1, label = value, x = 0, y = 0, width = 120, color = '#4f80ff', textColor = '#ffffff', scene = null, visible = true } = {}) {
+export function slider(id, options = {}) {
+    return movable(sliderAt(id, options), (dx, dy) => slider(id, { ...options, x: (options.x ?? 0) + dx, y: (options.y ?? 0) + dy }));
+}
+function sliderAt(id, { value, min = 0, max = 10, step = 1, label = value, x = 0, y = 0, width = 120, color = '#4f80ff', textColor = '#ffffff', scene = null, visible = true } = {}) {
     if (!value) throw new Error(`slider('${id}', { value: 'SPEED', min, max }): value 는 main.js 의 변수 이름입니다`);
     const c = css(color), knob = sprite(id, { name: `${label} 손잡이`, x, y, scene, visible, rotateMethod: 'none', pictures: [svgPicture(20, 20, `<g filter="url(#shadow)"><circle cx="10" cy="9" r="7.5" fill="#fff" stroke="${c}" stroke-width="3"/></g>`)] });
     const track = sprite(id + '_track', { name: `${label} 밀대`, x, y, scene, visible, pictures: [svgPicture(width + 10, 10, `<rect x="1" y="1" width="${width + 8}" height="8" rx="4" fill="#0b0f22" opacity=".45"/><rect x="2" y="2" width="${width + 6}" height="6" rx="3" fill="${c}" opacity=".75"/>`)] });
@@ -218,6 +221,121 @@ on(['start', 'scene'], '${id}', function () {
 on(['start', 'scene'], '${id}_label', function () { let was = ''; for (;;) { if (${value} != was) { was = ${value}; write(\`${label} \${was}\`); } } });
 `;
     return [knob, words, track];
+}
+
+/**
+ * A graph of variables of main.js over time, drawn by itself: graph('chart', { lines: [{ value: 'count', name: '수', color: '#e76f51' }], title: '수의 변화', x, y, width, height, max: 50, every: 0.5, keep: 60, when: 'paused == 0', scene }).
+ * Axis with numbers, the name of each line. max: the top at first (doubles when a value goes over it), min: the bottom; a point every `every` seconds while `when` is true, the last `keep` of them are seen.
+ * per: 'throws' instead of every: a point whenever that variable grows (a throw, a turn): the whole history is seen, and it begins anew when the variable goes back.
+ * xName: what stands under the axis. Gives several objects.
+ */
+export function graph(id, options = {}) {
+    return movable(graphAt(id, options), (dx, dy) => graph(id, { ...options, x: (options.x ?? 0) + dx, y: (options.y ?? 0) + dy }));
+}
+function graphAt(id, { lines = [], title = '', x = 0, y = 0, width = 200, height = 150, min = 0, max = 10, every = 0.5, per = '', keep = 60, when = '', xName = per ? '' : '시간', color = '#fffdf5', scene = null } = {}) {
+    if (!lines.length || lines.some((l) => !l?.value)) throw new Error(`graph('${id}', { lines: [{ value: 'count', name: '수', color: '#e76f51' }] }): value 는 main.js 의 변수 이름(또는 식)입니다`);
+    if (!(max > min)) throw new Error(`graph('${id}'): max 는 min 보다 커야 합니다`);
+    const own = ['#e76f51', '#2a9d8f', '#4f80ff', '#9b5de5', '#b8860b'], r1 = (v) => Math.round(v * 10) / 10;
+    const all = lines.map((l, i) => ({ name: String(l.value), ...l, color: css(l.color ?? own[i % own.length]), list: `${id}_${i + 1}` }));
+    // the head: the title, then the names (on a row of their own when they do not fit beside it)
+    const names = all.reduce((w, l) => w + 24 + wide(l.name, 12), 0), beside = 24 + (title ? wide(title, 13) + 12 : 0) + names <= width;
+    const left = 14 + wide(String(Math.round(max * 2)), 11), right = width - 14, top = beside || !title ? 32 : 47, bottom = height - (xName ? 23 : 19);
+    let at = beside && title ? width - 10 - names : 12;
+    const row = beside || !title ? 18 : 34, safe = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    const plate = svgPicture(width, height, `<g filter="url(#shadow)"><rect x="4" y="2" width="${width - 8}" height="${height - 9}" rx="10" fill="${css(color)}"/></g>
+<rect x="4" y="2" width="${width - 8}" height="${height - 9}" rx="10" fill="none" stroke="#1b1b2f" stroke-opacity=".25" stroke-width="2"/>
+${title ? `<text x="12" y="18" font-size="13" font-weight="800" fill="#33302c">${safe(title)}</text>` : ''}
+${all.map((l) => { const s = `<path d="M${r1(at)} ${row - 4} h12" stroke="${l.color}" stroke-width="3.4" stroke-linecap="round"/><text x="${r1(at + 16)}" y="${row}" font-size="12" font-weight="700" fill="#33302c">${safe(l.name)}</text>`; at += 24 + wide(l.name, 12); return s; }).join('')}
+${[0, 1, 2, 3, 4].map((k) => `<path d="M${r1(left)} ${r1(top + ((bottom - top) * k) / 4)} H${right}" stroke="#33302c" stroke-opacity="${k === 4 ? 0.75 : 0.16}" stroke-width="${k === 4 ? 1.6 : 1}"/>`).join('')}
+<path d="M${r1(left)} ${top} V${bottom}" stroke="#33302c" stroke-opacity=".75" stroke-width="1.6"/>
+${xName ? `<text x="${right}" y="${height - 11.5}" font-size="9.5" text-anchor="end" fill="#55504a">${safe(xName)} →</text>` : ''}`, { name: 'graph' });
+    const X = x - width / 2, Y = y + height / 2, tall = bottom - top, last = (l) => `${l}[${l}.length]`;
+    const step = Math.round((right - left) / (keep - 1) * 100) / 100, high = (v) => `${r1(Y - bottom)} + (clamp(${v}, ${min}, ${id}_top) - ${min}) * high`;
+    const anew = `${all.map((l) => `${l.list} = [];`).join(' ')} ${id}_top = ${max};${per ? ` ${id}_step = 1; ${id}_n = 0;` : ''} eraseAll();`;
+    const push = (gap) => `${all.map((l) => `${gap}${l.list}.push(${l.value});`).join('\n')}
+${per ? `${gap}// 가득 차면 하나 걸러 하나씩 지우고 두 배 드물게 적음: 처음부터 지금까지 다 보이게
+${gap}if (${all[0].list}.length > ${keep}) { for (let i = ${Math.floor((keep + 1) / 2) * 2}; i > 0; i -= 2) { ${all.map((l) => `${l.list}.removeAt(i);`).join(' ')} } ${id}_step *= 2; }`
+        : all.map((l) => `${gap}if (${l.list}.length > ${keep}) { ${l.list}.removeAt(1); }`).join('\n')}`;
+    const taller = (gap, of) => `${gap}while (${all.map((l) => `${of(l)} > ${id}_top`).join(' || ')}) { ${id}_top = ${min} + (${id}_top - ${min}) * 2; }`;
+    const pen = sprite(id, { name: `${title || '그래프'} 선`, scene });
+    pen.source = `let ${all.map((l) => `${l.list} = []`).join(', ')}, ${id}_top = ${max}${per ? `, ${id}_step = 1, ${id}_n = 0` : ''};
+// 그래프의 선: ${per ? '처음부터 지금까지' : `지난 ${keep}번`}의 값을 왼쪽부터 이음
+function ${id}_draw() {
+    let high = ${tall} / (${id}_top - ${min});
+    eraseAll();
+${all.map((l) => `    goto(${r1(X + left)}, ${high(`${l.list}[1]`)});
+    penColor('${l.color}');
+    penSize(2.5);
+    penDown();
+    for (let i = 2; i <= ${l.list}.length; i++) { goto(${r1(X + left)} + (i - 1) * ${step}, ${high(`${l.list}[i]`)}); }${per ? `
+    goto(Math.min(${r1(X + left)} + (${id}_n - 1) / ${id}_step * ${step}, ${r1(X + right)}), ${high(l.value)});` : ''}
+    penUp();`).join('\n')}
+}
+${per ? `// 그래프: ${per} 이(가) 늘 때마다 ${all.map((l) => l.value).join(', ')} 의 값을 적음. 줄어들면(다시 시작) 새로 그림
+on(['start', 'scene'], '${id}', function () {
+    ${anew}
+    let was = ${per};
+    for (;;) {
+        if (${per} < was) { ${anew} }
+        else if (${per} > was${when ? ` && (${when})` : ''}) {
+            ${id}_n += 1;
+            if (mod(${id}_n - 1, ${id}_step) == 0) {
+${push('                ')}
+            }
+${taller('            ', (l) => l.value)}
+            ${id}_draw();
+        }
+        was = ${per};
+    }
+});` : `// 그래프: ${every}초마다 ${all.map((l) => l.value).join(', ')} 의 값을 적음
+on(['start', 'scene'], '${id}', function () {
+    ${anew}
+    for (;;) {
+        waitSec(${every});
+        if (${when || 'true'}) {
+${push('            ')}
+${taller('            ', (l) => last(l.list))}
+            ${id}_draw();
+        }
+    }
+});`}
+on(['start', 'scene'], '${id}_high', function () { let was = ''; for (;;) { if (${id}_top != was) { was = ${id}_top; write(was); } } });
+on(['start', 'scene'], '${id}_half', function () { let was = ''; for (;;) { if (${id}_top != was) { was = ${id}_top; write((was + ${min}) / 2); } } });
+`;
+    const number = (part, text, py) => textBox(id + part, { name: `${title || '그래프'} 눈금`, text: String(text), x: r1(X + left - 5), y: r1(Y - py), fontSize: 11, align: 'right', color: '#55504a', scene });
+    return [number('_high', max, top), number('_half', (max + min) / 2, (top + bottom) / 2), number('_low', min, bottom), pen, sprite(id + '_plate', { name: `${title || '그래프'} 판`, x, y, scene, pictures: [plate] })];
+}
+
+const movable = (things, moved) => Object.defineProperty(things, 'moved', { value: moved });
+/** the left, right, lower and upper edge of an object, or of several */
+function edges(o) {
+    // (a pen has no size: the plate of a graph says it)
+    if (Array.isArray(o)) { const seen = o.filter((v) => v.pictures?.[0]?.name !== 'blank'), all = (seen.length ? seen : o).map(edges); return [0, 1, 2, 3].map((k) => Math[k % 2 ? 'max' : 'min'](...all.map((e) => e[k]))); }
+    const { x, y, scaleX, scaleY, ...t } = o.entity;
+    if (o.kind === 'textBox') {
+        const w = t.lineBreak ? t.width : wide(o.text, t.fontSize), left = t.lineBreak || t.textAlign === 0 ? x - w / 2 : t.textAlign === 1 ? x : x - w;
+        const line = t.fontSize * 1.2, h = t.lineBreak ? t.height : line * String(o.text).split('\n').length, top = t.lineBreak ? y + h / 2 : y + line / 2;
+        return [left, left + w, top - h, top];
+    }
+    const p = o.pictures[0], [w, h] = (p.about ?? (p.fit === null || p.w > 1 ? [p.w, p.h].map((v) => v / (p.density ?? 1)) : [])).map((v, i) => (v * Math.abs(i ? scaleY : scaleX)) / 2);
+    if (!(w > 0)) throw new Error(`row: '${o.id}' 의 크기를 알 수 없습니다 (붓으로 그리는 것이나 pic.file): x, y 를 직접 줍니다`);
+    return [x - w, x + w, y - h, y + h];
+}
+const shifted = (o, dx, dy) => (o.moved ? o.moved(dx, dy) : Array.isArray(o) ? o.map((v) => shifted(v, dx, dy)) : { ...o, entity: { ...o.entity, x: o.entity.x + dx, y: o.entity.y + dy } });
+/**
+ * Things side by side with equal gaps, the whole with its middle at (x, y): row([button('a', …), button('b', …), slider('c', …)], { y: -115, gap: 10 }). down: true: one below the other.
+ * What places the things had themselves does not matter.
+ */
+export function row(things, { x = 0, y = 0, gap = 10, down = false } = {}) {
+    if (!Array.isArray(things) || things.some((o) => !Array.isArray(o) && !o?.entity)) throw new Error("row([button('a', { … }), button('b', { … })], { y: -115, gap: 10 }) 처럼 오브젝트의 배열을 줍니다");
+    const all = things.map(edges), long = all.map((e) => (down ? e[3] - e[2] : e[1] - e[0])), whole = long.reduce((a, b) => a + b, 0) + gap * (things.length - 1), room = down ? 270 : 480;
+    if (whole > room) throw new Error(`row: 모두 놓으면 ${down ? '높이' : '너비'}가 ${Math.round(whole)} 이라 무대(${room})를 넘습니다 (${things.map((o) => [o].flat(Infinity)[0].id).join(', ')}): 작게 하거나 gap 을 줄이거나 row 둘로 나눕니다`);
+    let at = -whole / 2;
+    return things.map((o, i) => {
+        const [l, r, b, t] = all[i], middle = at + long[i] / 2, half = (v) => Math.round(v * 2) / 2;
+        at += long[i] + gap;
+        return shifted(o, half((down ? x : x + middle) - (l + r) / 2), half((down ? y - middle : y) - (b + t) / 2));
+    });
 }
 
 const ALIGN = { center: 0, left: 1, right: 2 };

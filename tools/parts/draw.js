@@ -2,6 +2,12 @@
 // Shapes with the pen of the object that calls them. Filled shapes lie over or under each other in
 // the order they are drawn; lines of the same object lie on another layer (see docs/02).
 
+// 그림을 처음 크기의 가로 w %, 세로 h % 로 (100, 100 이 처음 모습. 몇 번을 불러도 어긋나지 않음)
+function stretchTo(w, h) {
+    resetSize();
+    stretchW(size() * (w / 100 - 1));
+    stretchH(size() * (h / 100 - 1));
+}
 // 선 하나
 function line(x1, y1, x2, y2, color, width) {
     penUp();

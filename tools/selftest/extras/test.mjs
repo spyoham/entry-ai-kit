@@ -9,15 +9,22 @@ export default function (t) {
     t.click('lv2').frames(2).click('rec').frames(3).mouse(0, 0).frames(2).shot('제목');
     same([t.get('LEVEL'), t.get('REC')], [2, 1], '단추');
     same(['lv1', 'lv2', 'rec'].map((id) => t.object(id).costume), ['보통', '고름', '보통2'], '단추의 모양');
-    t.mouse(-80, -110).frames(2);
+    same(['lv1', 'lv2', 'lv3', 'rec'].map((id) => t.object(id).x), [-121, -49, 23, 108], '나란히 놓기');
+    t.mouse(-49, -110).frames(2);
     same(t.object('lv2').costume, '고름', '올려도 고른 것은 그대로');
-    t.mouse(-10, -110).frames(2);
+    t.mouse(23, -110).frames(2);
     same(t.object('lv3').costume, '올림', '올린 단추');
     t.click('go').frames(8).shot('효과').frames(40);
     t.next(1).frames(60).shot('말');
     same([t.get('TALK'), t.get('TALK_WHO')], [1, '민수'], '둘째 말');
     t.next().shot('고르기').choose(2).frames(40).shot('고른 뒤').next().frames(10);
-    same([t.get('end'), t.get('CHOICE'), t.get('TALK')], [2, 2, 0], '고른 것');
+    same([t.get('end'), t.get('TALK'), t.get('END_ON')], [2, 0, 1], '고른 것');
+    t.frames(40).shot('끝 화면');
+    same([t.get('END_TITLE'), t.get('late')], ['끝!', 0], '한꺼번에 부른 끝 화면');
+    t.choose(1).frames(3);
+    same([t.get('CHOICE'), t.get('END_ON'), t.get('late')], [0, 1, 1], '둘째 끝 화면');
+    t.frames(40).click(70, -57).frames(6).shot('제목으로');
+    same([t.get('last'), t.get('END_ON'), t.object('go').visible], [2, 0, true], '끝 화면에서 누른 것');
     t.restart().frames(3).click('go').frames(40).next().choose(3).next(1).frames(5);
     same(t.get('end'), 1, '다른 것을 고름');
 }

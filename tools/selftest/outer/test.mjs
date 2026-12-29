@@ -1,6 +1,7 @@
 export default function (t) {
     t.frames(5);
     t.expect(t.get('begun') === 1 && t.get('started') === 1 && t.get('came') === 0, `시작: ${t.get('begun')} ${t.get('started')} ${t.get('came')}`);
+    t.expect(t.list('SIZES').join() === '55,50,25,25,100,100', '크기: ' + t.list('SIZES').join());
     for (const k of ['q', 'a', '2', 'space']) t.press(k, 2).frames(3);
     t.expect(t.get('word') === 'qa<2><space>', '글자 키: ' + t.get('word')).expect(t.object('typed').text === 'qa<2><space>', '글상자: ' + t.object('typed').text);
     t.click('pad3').frames(3).click('pad4').frames(3);
@@ -21,6 +22,14 @@ export default function (t) {
     t.expect(t.get('heard') === 1, '시각을 바꾸는 동안 난 소리의 끝: ' + t.get('heard'));
     t.expect(t.get('rounds') === seen + 165, `한 프레임에 한 바퀴가 아님: 165프레임에 ${t.get('rounds') - seen}바퀴`);
     t.expect(Math.abs(t.get('passed') - t.get('rounds') / 60) < 0.1, `초시계가 시각을 따라감: ${t.get('passed')}`);
+    const chart = t.list('chart_1'), top = t.get('chart_top');
+    t.expect(chart.length === 8 && chart.at(-1) - chart[0] > 60 && t.list('chart_2').every((v) => v < 40), '그래프의 값: ' + chart.join(' ') + ' / ' + t.list('chart_2').join(' '));
+    t.expect(top >= chart.at(-1) && top < chart.at(-1) * 2 && t.object('chart_high').text === String(top) && t.object('chart_half').text === String(top / 2), `그래프의 눈금: ${top} ${t.object('chart_high').text} ${t.object('chart_half').text}`).shot('그래프');
+    t.expect(t.list('tries_1').join() === '2,10,18,26,34,42,50' && t.get('tries_top') === 80, `횟수 그래프: ${t.list('tries_1').join()} ${t.get('tries_top')}`);
+    t.press('left', 2).frames(6).expect(t.list('tries_1').join() === '6' && t.get('tries_top') === 40, '다시 시작한 횟수 그래프: ' + t.list('tries_1').join());
     t.click('back').frames(5);
     t.expect(t.get('begun') === 2 && t.get('started') === 1 && t.get('came') === 1, `돌아옴: ${t.get('begun')} ${t.get('started')} ${t.get('came')}`);
+    t.click('anew').frames(20);
+    t.expect(t.get('begun') === 1 && t.get('came') === 0 && t.get('word') === '' && t.list('SIZES').length === 6, `restart() 뒤: ${t.get('begun')} ${t.get('came')} ${t.get('word')} ${t.list('SIZES').length}`);
+    t.press('q', 2).frames(3).expect(t.get('word') === 'q', 'restart() 뒤 글자: ' + t.get('word'));
 }
