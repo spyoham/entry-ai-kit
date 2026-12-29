@@ -29,7 +29,7 @@ const T = {
     // moving
     goto: ['c', 'x, y', '그 자리로'], setX: ['c', 'x', 'x 정하기'], setY: ['c', 'y', 'y 정하기'], moveX: ['c', 'dx', 'x 바꾸기'], moveY: ['c', 'dy', 'y 바꾸기'],
     move: ['c', 'n', '이동 방향으로 n만큼'], gotoObject: ['c', '대상', '그 오브젝트나 마우스 자리로'], glide: ['c', '초, x, y', '미끄러져 가기 (기다림)'],
-    setRotation: ['c', '도', '방향 정하기'], turn: ['c', '도', '더 돌리기'], setDirection: ['c', '도', '이동 방향 정하기 (0 위, 90 오른쪽)'], turnDirection: ['c', '도', '이동 방향 더 돌리기'],
+    setRotation: ['c', '도', '그림이 도는 각 정하기: 시계 방향 (cosd, sind 의 각 a 쪽을 보게: setRotation(-a))'], turn: ['c', '도', '시계 방향으로 더 돌리기'], setDirection: ['c', '도', '이동 방향 정하기 (0 위, 90 오른쪽)'], face: ['c', '-1 | 1', '왼쪽(음수)이나 오른쪽(양수)을 보게 그림을 뒤집음, 0이면 그대로: face(vx). 그림은 오른쪽을 보게 그림. 이 오브젝트는 turn 으로 돌지 않음'], turnDirection: ['c', '도', '이동 방향 더 돌리기'],
     lookAt: ['c', '대상', '그쪽 보기'], bounce: ['c', '', '화면 끝에 닿으면 튕기기'],
     // looks
     show: ['c', '', '보이기'], hide: ['c', '', '숨기기'], costume: ['c', '이름이나 번호', '모양 바꾸기'], nextCostume: ['c', '', '다음 모양'], prevCostume: ['c', '', '이전 모양'],
@@ -47,7 +47,7 @@ const T = {
     sound: ['c', '이름', '소리 내기'], soundWait: ['c', '이름', '소리 내고 기다리기'], stopSounds: ['c', '', '모든 소리 멈추기'], volume: ['c', '0-100', '소리 크기 정하기'],
     changeVolume: ['c', 'dn', '소리 크기 바꾸기'], soundSpeed: ['c', '0.5-2', '재생 속도'],
     // flow
-    waitSec: ['c', '초', '기다리기'], waitUntil: ['c', '조건', '참이 될 때까지 기다리기'], broadcast: ['c', '신호 이름', '신호 보내기 (다음 프레임에 받음)'],
+    waitSec: ['c', '초', '기다리기'], nextFrame: ['c', '', '다음 프레임까지 쉬기: while (…) { …; nextFrame(); } 는 한 프레임에 한 바퀴 (for (;;) 는 저절로 그렇게 됨)'], waitUntil: ['c', '조건', '참이 될 때까지 기다리기'], broadcast: ['c', '신호 이름', '신호 보내기 (다음 프레임에 받음)'],
     cloneSelf: ['c', '', "나의 복제본. 값 넘기기: cloneSelf(1, 2) → on('clone', 'id', function (a, b) { … })"], cloneOf: ['c', '오브젝트', "그 오브젝트의 복제본. 값 넘기기: cloneOf('bullet', x(), y()) → on('clone', 'bullet', function (px, py) { … })"], deleteClone: ['c', '', '이 복제본 지우기'], deleteAllClones: ['c', '', '내 복제본 모두 지우기'],
     scene: ['c', '장면 이름', '장면 바꾸기'], nextScene: ['c', '', '다음 장면'], prevScene: ['c', '', '이전 장면'], stopThread: ['c', '', '이 코드 끝내기'], stopOthers: ['c', '', '이 오브젝트의 다른 코드 끝내기'],
     stopObject: ['c', '', '이 오브젝트의 코드 모두 끝내기'], stopAll: ['c', '', '작품 멈추기'], restart: ['c', '', '처음부터 다시 실행'],
@@ -62,7 +62,7 @@ export const BUILTINS = Object.fromEntries(Object.entries(T).map(([name, [kind, 
 }));
 
 /** the ones that give the frame up (not allowed in a function that gives a value) */
-export const WAITS = new Set(['waitSec', 'waitUntil', 'ask', 'sayFor', 'glide', 'soundWait']);
+export const WAITS = new Set(['waitSec', 'nextFrame', 'waitUntil', 'ask', 'sayFor', 'glide', 'soundWait']);
 /** the ones whose value is text */
 export const TEXTS = new Set(['str', 'charAt', 'substr', 'replace', 'upper', 'lower', 'reverse', 'rgb', 'nickname', 'costumeName', 'textOf']);
 

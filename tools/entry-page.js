@@ -2,6 +2,7 @@
 // engine with the methods of tools/run.mjs (Run), and measures the speed.
 // Part of the Entry AI kit. Made by spyoham.
 import { keyCode } from './builtins.mjs';
+import { STEPS, moment, BEGINS } from './steps.js';
 
 const E = window.Entry;
 const K = window.__clock;
@@ -75,14 +76,37 @@ function press(type, code) {
 /** Entry keeps "3" and 3 alike: a text that is exactly a number is given as that number (as tools/run.mjs does) */
 const plain = (v) => (typeof v === 'string' && v !== '' && String(Number(v)) === v ? Number(v) : v);
 
+// t.restart(): the engine can only be stopped between two calls of the test. So the test is run again from its
+// beginning, and what it did before gives what it gave the first time, without doing it.
+const AGAIN = new Error('t.restart');
+function repeatable(run) {
+    const SELF = {}, log = [];
+    let at = 0, depth = 0;
+    const keep = (r) => { log.push(r === run ? SELF : r); at = log.length; };
+    const t = new Proxy(run, { get(_, k) {
+        const v = run[k];
+        const known = () => { const r = log[at++]; return r === SELF ? t : r; };
+        if (typeof v !== 'function') { if (depth) return v; if (at < log.length) return known(); keep(v); return v; }
+        return (...a) => {
+            if (depth) return v.apply(run, a);
+            if (at < log.length) return known();
+            if (k === 'restart') { log.push(SELF); throw AGAIN; }
+            depth++;
+            try { const r = v.apply(run, a); keep(r); return r === run ? t : r; } finally { depth--; }
+        };
+    } });
+    return { t, rewind: () => { at = 0; } };
+}
+
 class RealRun {
-    constructor() { this.frame = 0; this.failed = []; this.shots = []; this.logs = []; this.answers = []; this.at = { x: 0, y: 0 }; this.plays = []; this.solved = 0; }
+    constructor() { this.spent = []; this.drawn = []; this.frame = 0; this.failed = []; this.shots = []; this.logs = []; this.answers = []; this.at = { x: 0, y: 0 }; this.plays = []; this.solved = 0; this.let = new Map(); }
     get running() { return E.engine.isState('run'); }
     get errors() { return errors; }
     begin() {
+        K.base = BEGINS() - K.time;               // (the same day and time as in the check)
         E.engine.toggleRun();
         clearInterval(E.engine.ticker);
-        K.move(0);
+        K.move((this.frame * 1000) / (E.FPS || 60));
         return this;
     }
     frames(n = 1) {
@@ -94,21 +118,54 @@ class RealRun {
                 E.stage.inputField.value(this.answers.shift());
                 E.dispatchEvent('canvasInputComplete');
             }
+            const t = K.real.now();
             E.engine.update();
             K.move(K.time);
+            this.spent[this.frame] = K.real.now() - t;
+            if (this.frame % 12 === 0) { const d = K.real.now(); E.stage.updateForce(); this.drawn[this.frame] = K.real.now() - d; }
         }
         return this;
     }
+    /** the heaviest second of the test: { from, to (frames), tick, draw (ms a frame), scene }. The first half second warms the engine up */
+    heaviest() {
+        const n = Math.min(E.FPS || 60, this.spent.length - 30);
+        if (n < 10) return null;
+        let best = null, sum = 0;
+        for (let i = 30; i < this.spent.length; i++) {
+            sum += this.spent[i] ?? 0;
+            if (i - n >= 30) sum -= this.spent[i - n] ?? 0;
+            if (i - 30 >= n - 1 && (!best || sum > best.sum)) best = { sum, from: i - n + 1, to: i };
+        }
+        if (!best) return null;
+        const seen = this.drawn.slice(best.from, best.to + 1).filter((v) => v !== undefined);
+        return { from: best.from, to: best.to, tick: best.sum / n, draw: seen.length ? seen.reduce((a, b) => a + b, 0) / seen.length : 0 };
+    }
     seconds(s) { return this.frames(Math.round(s * (E.FPS || 60))); }
-    keyDown(k) { press('keydown', keyCode(k)); return this; }
-    keyUp(k) { press('keyup', keyCode(k)); return this; }
+    restart() { throw AGAIN; }
+    _again(what) { if (this.let.get(what) === this.frame) this.frames(1); }
+    keyDown(k) { this._again(keyCode(k)); press('keydown', keyCode(k)); return this; }
+    keyUp(k) { press('keyup', keyCode(k)); this.let.set(keyCode(k), this.frame); return this; }
     press(k, n = 1) { this.keyDown(k); this.frames(n); return this.keyUp(k); }
     mouse(x, y) { this.at = { x, y }; pointer('move', x, y); return this; }
-    mouseDown(x, y) { if (x !== undefined) this.mouse(x, y); E.stage.updateForce(); pointer('down', this.at.x, this.at.y); return this; }
-    mouseUp() { pointer('up', this.at.x, this.at.y); return this; }
+    mouseDown(x, y) { this._again('mouse'); if (x !== undefined) this.mouse(x, y); E.stage.updateForce(); pointer('down', this.at.x, this.at.y); return this; }
+    mouseUp() { pointer('up', this.at.x, this.at.y); this.let.set('mouse', this.frame); return this; }
     drag(x1, y1, x2, y2, n = 20) { this.mouseDown(x1, y1); this.frames(1); for (let k = 1; k <= n; k++) { this.mouse(x1 + ((x2 - x1) * k) / n, y1 + ((y2 - y1) * k) / n); this.frames(1); } return this.mouseUp(); }
-    click(x, y, n = 1) { this.mouseDown(x, y); this.frames(n); return this.mouseUp(); }
+    _middle(id, n) {
+        const o = E.container.getObject(id);
+        if (!o) throw new Error(`오브젝트 ${id} 가 없습니다`);
+        const e = [o.entity, ...o.clonedEntities].filter((c) => c.getVisible())[n - 1];
+        if (!e || (E.scene.scenes_.length > 1 && o.scene !== E.scene.selectedScene)) return null;
+        const align = o.objectType === 'textBox' && !e.getLineBreak() ? e.getTextAlign() : 0;
+        return [e.getX() + (align ? (align === 1 ? 1 : -1) * e.getWidth() * e.getScaleX() / 2 : 0), e.getY()];
+    }
     answer(text) { this.answers.push(String(text)); return this; }
+    /** the clock on the wall is put on or back; the timers of Entry itself (the stopwatch, the ends of sounds) go by it too and are put along */
+    clock(...at) {
+        const by = moment(Date.now(), ...at) - Date.now();
+        K.base += by;
+        for (const timer of [E.engine.projectTimer, E.engine.engineTimer]) for (const k of ['start', 'pauseStart']) if (timer?.[k]) timer[k] += by;
+        return this;
+    }
     /** repeats what tools/solve.mjs found */
     solve({ keys = [], goal }) {
         const known = this.plays[this.solved++];
@@ -129,8 +186,8 @@ class RealRun {
         if (!v) throw new Error(`${kind === 'lists_' ? '리스트' : '전역 변수'} ${name} 이 없습니다`);
         return v;
     }
-    get(name) { const v = this._var(name, 'variables_').getValue(); return typeof v === 'string' && v !== '' && !Number.isNaN(Number(v)) ? Number(v) : v; }
-    set(name, value) { this._var(name, 'variables_').setValue(value); return this; }
+    get(name) { if (E.variableContainer.lists_.some((x) => x.getName() === name)) return this.list(name); const v = this._var(name, 'variables_').getValue(); return typeof v === 'string' && v !== '' && !Number.isNaN(Number(v)) ? Number(v) : v; }
+    set(name, value) { if (Array.isArray(value)) this._var(name, 'lists_').setArray(value.map((data) => ({ data: typeof data === 'boolean' ? Number(data) : data }))); else this._var(name, 'variables_').setValue(value); return this; }
     list(name) { return this._var(name, 'lists_').getArray().map((x) => plain(x.data)); }
     _entity(e, id) {
         const count = (o) => (o ? o._graphicsData?.length ?? o.geometry?.graphicsData?.length ?? o.graphics?._instructions?.length ?? o.graphics?.instructions?.length ?? 0 : 0);
@@ -149,31 +206,58 @@ class RealRun {
     log(...a) { this.logs.push(a.join(' ')); return this; }
 }
 
+Object.assign(RealRun.prototype, STEPS);
+
 function seeded(seed) {
     let s = seed >>> 0;
     return () => { s = (s + 0x6d2b79f5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
 
+/** the blocks that draw a number get numbers of their own, so that they get the same as in tools/run.mjs (the page asks for random numbers too) */
+function ownRandom(seed) {
+    const page = Math.random, kept = [];
+    let own = seeded(seed);
+    for (const type of ['calc_rand', 'set_random_color', 'set_fill_random_color', 'value_of_index_from_list']) {
+        const b = E.block[type], f = b?.func;
+        if (!f) continue;
+        kept.push([b, f]);
+        b.func = function (...a) { const was = Math.random; Math.random = own; try { return f.apply(this, a); } finally { Math.random = was; } };
+    }
+    return { again: () => { own = seeded(seed); }, end: () => { for (const [b, f] of kept) b.func = f; Math.random = page; } };
+}
+
 export async function test(address, seed, plays = []) {
     const module = await import(address);
     errors.length = 0;
-    const random = Math.random;
+    const random = ownRandom(seed);
     const run = new RealRun();
     run.plays = plays;
     let testError = null;
     K.hold();
-    Math.random = seeded(seed);
     try {
         run.begin();
-        await module.default(run);
+        const { t, rewind } = repeatable(run);
+        for (let more = true; more;) {
+            more = false;
+            try { await module.default(t); } catch (e) {
+                if (e !== AGAIN) throw e;
+                more = true;
+                rewind();
+                await E.engine.toggleStop();
+                E.pressedKeys.length = 0;
+                run.answers.length = 0;
+                random.again();
+                run.begin();
+            }
+        }
         if (!run.shots.length) run.shot('끝');
-    } catch (e) { testError = e.stack || e.message; } finally { Math.random = random; K.release(); }
+    } catch (e) { testError = e.stack || e.message; } finally { random.end(); K.release(); }
     const frame = run.frame;
     if (!E.engine.isState('stop')) await E.engine.toggleStop();
     E.pressedKeys.length = 0;
     // the timers the page itself had asked for meanwhile are gone: start the drawing and the engine's clock again
     E.stage.render();
-    return { shots: run.shots, logs: run.logs, failed: run.failed, errors: [...errors], testError, frame };
+    return { shots: run.shots, logs: run.logs, failed: run.failed, errors: [...errors], testError, frame, heaviest: run.heaviest(), want: E.FPS || 60 };
 }
 
 export async function speed(seconds, keys) {

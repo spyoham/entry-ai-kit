@@ -6,8 +6,8 @@ export default {
     sources: ['main.js'],
     // 앞에 보이는 것부터 적습니다
     objects: [
-        textBox('label', { text: '튄 횟수: 0', x: 0, y: 115, fontSize: 16, color: '#ffffff' }),
-        sprite('ball', { name: '공', pictures: [pic.circle(28, '#ff6b4a', { border: '#7a2414' })] }),
-        sprite('back', { name: '배경', pictures: [pic.rect(480, 270, '#1d2433')] }),
+        textBox('label', { text: '튄 횟수: 0', x: 0, y: 115, fontSize: 16, bold: true, color: '#ffffff' }),
+        sprite('ball', { name: '공', pictures: [pic.svg(30, 30, '<circle cx="15" cy="15" r="13.5" fill="#ff6b4a" stroke="#7a2414" stroke-width="2"/><circle cx="15" cy="15" r="13.5" fill="url(#ball)"/>')] }),
+        sprite('back', { name: '배경', pictures: [pic.scene('pattern', { color: '#33507a' })] }),
     ],
 };

@@ -247,8 +247,9 @@ export class Vm {
         this.frameMs = 1000 / this.fps;
         this.X = opts.X ?? X; // a test can put bignumber itself here
         // With the frame clock even the calendar follows the frames, so that two runs agree.
-        const epoch = opts.epoch ?? Date.UTC(2026, 0, 1, 0, 0, 0);
-        const today = opts.clock === 'frame' ? () => new Date(epoch + this.clockMs) : () => new Date();
+        // (9 o'clock on this computer's clock, wherever it is; epoch can be set while it runs: another time of day)
+        this.epoch0 = this.epoch = opts.epoch ?? new Date(2026, 0, 1, 9).getTime();
+        const today = opts.clock === 'frame' ? () => new Date(this.epoch + this.clockMs) : () => new Date();
         this.H = makeHelpers({ strict: opts.strict ?? true, exact: this.exact, random: () => this.random(), X: this.X, today });
         model.helpers = this.H;
         this.scenes = model.scenes;
@@ -277,7 +278,7 @@ export class Vm {
         this.monitorVersion = 0;
         this.O = makeOps(this);
 
-        const compiled = compileProject(model, { mode: this.mode, tessvm: this.tessvm, promote: opts.promote });
+        const compiled = compileProject(model, { mode: this.mode, tessvm: this.tessvm, promote: opts.promote, trace: opts.trace });
         this.source = compiled.source;
         this.unknown = compiled.unknown;
         this.hats = [];
@@ -343,6 +344,7 @@ export class Vm {
         this.monitorVersion++;
         this.frame = 0;
         this.clockMs = 0;
+        this.epoch = this.epoch0;
         this.host.reset?.();
     }
 
@@ -493,7 +495,7 @@ export class Vm {
     fail(err, thread) {
         const where = thread?.e?.target?.name ?? '';
         const message = err && err.message !== undefined ? String(err.message) : String(err);
-        this.errors.push({ message, target: where, stack: err?.stack });
+        this.errors.push({ message, target: where, stack: err?.stack, list: err?.list, index: err?.index, does: err?.does, length: err?.list?.length, block: this.at });
         this.host.error?.(message, where, err);
         // A runtime error stops the whole project in Entry.
         for (const target of this.targets) this.clearThreads(target);

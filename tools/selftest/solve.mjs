@@ -60,7 +60,7 @@ export async function checkSolve() {
 
     // a work started over and played the same way is in the same state
     const differ = [];
-    for (const id of ['dodge', 'hop', 'kick3d', 'planet']) {
+    for (const id of ['stars', 'hop', 'kick3d', 'planet']) {
         const work = path.join(ROOT, 'works', id);
         if (!fs.existsSync(path.join(work, 'test.mjs'))) continue;
         const t = new Run(await loadEnt((await buildWork(work, { out: path.join(os.tmpdir(), `entry-ai-kit-${id}.ent`) })).file), { searching: false });

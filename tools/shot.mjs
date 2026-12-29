@@ -9,7 +9,7 @@ import { buildWork, report } from './build.mjs';
 import { serve } from './preview.mjs';
 import { checkCredit, ROOT } from './credit.mjs';
 import { keyCode } from './builtins.mjs';
-import { openBrowser } from './browser.mjs';
+import { openBrowser, letGo } from './browser.mjs';
 
 checkCredit();
 const args = process.argv.slice(2);
@@ -54,6 +54,6 @@ try {
     console.log('실패: ' + e.message.split('\n')[0] + ' ' + (await page.textContent('#name').catch(() => '')) + ' ' + (await page.textContent('#fail').catch(() => '')));
 }
 if (problems.length) { bad = true; console.log(problems.join('\n')); }
-await browser.close();
+await letGo(browser);
 server.close();
 process.exit(bad ? 1 : 0);

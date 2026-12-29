@@ -10,13 +10,14 @@ Additional term under section 7(b) of that license: copies and modified
 versions must keep this notice and the attribution to the maker, spyoham.
 
 Additional permission under section 7 of that license: a work (.ent file) built
-with this kit contains blocks made from tools/parts/, sound effects from
-tools/sfx/ and pictures drawn by tools/kit.mjs. You may use, change and share such
-works, and those pieces inside them, under any terms you like. The kit itself
+with this kit contains blocks made from tools/parts/, tools/extras.mjs and
+tools/lists.mjs, sounds from tools/sfx/ and pictures drawn by tools/kit.mjs,
+tools/svg.mjs and tools/art.mjs. You may use, change and share such works, and
+those pieces inside them, under any terms you like. The kit itself
 stays under the license above.
 
 이 키트로 만든 작품(.ent)은 만든 사람의 것입니다. 작품에 들어간 부품 코드와
-효과음까지 포함해 마음대로 올리고 고치고 나눌 수 있습니다.
+소리, 그림까지 포함해 마음대로 올리고 고치고 나눌 수 있습니다.
 
 엔트리 AI 키트의 만든이는 spyoham입니다. 이 키트나 그 일부를 옮기거나 고쳐서
 다시 내놓을 때에는 위 저작권 표시와 이 줄을 그대로 두어야 합니다.

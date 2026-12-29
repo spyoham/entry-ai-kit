@@ -1,11 +1,13 @@
 // The kit checks itself: the language test against the values real Entry gave, random programs and the
 // parts against JavaScript, the messages a mistake gets, and every work under works/.
-//   node tools/selftest.mjs
+//   node tools/selftest.mjs            (its parts side by side)
+//   node tools/selftest.mjs --part 2   (one of them)
 // Part of the Entry AI kit. Made by spyoham.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import url from 'node:url';
+import { spawn } from 'node:child_process';
 import { buildWork, BuildError } from './build.mjs';
 import { Run, loadEnt } from './check.mjs';
 import { checkCredit, ROOT } from './credit.mjs';
@@ -16,13 +18,31 @@ import { checkEdit } from './selftest/edit.mjs';
 import { checkViews } from './selftest/views.mjs';
 import { checkGuide } from './selftest/guide.mjs';
 import { checkSolve } from './selftest/solve.mjs';
+import { checkRecipes } from './selftest/recipes.mjs';
+import { checkHints } from './selftest/hints.mjs';
 
-checkCredit();
+const PARTS = 7;
+const only = process.argv.includes('--part') ? Number(process.argv[process.argv.indexOf('--part') + 1]) : 0;
+checkCredit({ quiet: only > 0 });
+if (!only) {
+    const all = await Promise.all(Array.from({ length: PARTS }, (_, i) => new Promise((done) => {
+        const p = spawn(process.execPath, [url.fileURLToPath(import.meta.url), '--part', String(i + 1)]);
+        let text = '';
+        p.stdout.on('data', (d) => { text += d; });
+        p.stderr.on('data', (d) => { text += d; });
+        p.on('close', (code) => done({ text, code }));
+    })));
+    for (const r of all) process.stdout.write(r.text);
+    const wrong = all.reduce((n, r) => n + (r.text.match(/^FAIL/gm)?.length ?? 0) + (r.code && !/^FAIL/m.test(r.text) ? 1 : 0), 0);
+    console.log(wrong ? `\n실패 ${wrong}건` : '\n모두 통과');
+    process.exit(wrong ? 1 : 0);
+}
+const part = (n) => only === n;
 let bad = 0;
 const ok = (cond, what) => { console.log(`${cond ? 'ok  ' : 'FAIL'} ${what}`); if (!cond) bad++; };
 
 // ---- 1. the language, against real Entry
-{
+if (part(1)) {
     const b = await buildWork(path.join(ROOT, 'tools/selftest/blocks'), { out: path.join(os.tmpdir(), 'entry-ai-kit-selftest.ent') });
     const run = new Run(await loadEnt(b.file));
     run.frames(120);
@@ -38,16 +58,16 @@ const ok = (cond, what) => { console.log(`${cond ? 'ok  ' : 'FAIL'} ${what}`); i
 }
 
 // ---- 2. what the compiler rebuilds (return, continue, switch, && that guards ...), against JavaScript
-{
+if (part(5)) {
     const r = fuzz({ programs: 120, seed: 1 });
     ok(r.failures.length === 0, `무작위 프로그램 ${r.ran}개가 자바스크립트와 같음` + (r.failures.length ? `: ${r.failures[0].why}\n${r.failures[0].src}` : ''));
 }
 
 // ---- 3. the parts, against JavaScript
-for (const [name, problem] of await checkParts()) ok(!problem, name + (problem ? ': ' + problem : ''));
+if (part(2)) for (const [name, problem] of await checkParts()) ok(!problem, name + (problem ? ': ' + problem : ''));
 
 // ---- waiting takes the seconds asked for, whatever the speed of the work
-{
+if (part(1)) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'entry-ai-kit-'));
     const kit = url.pathToFileURL(path.join(ROOT, 'tools/kit.mjs')).href;
     fs.writeFileSync(path.join(dir, 'main.js'), "let a = 0;\nlet b = 0;\nlet s = 0.5;\non('start', 'o', function () { waitSec(0.5); a = 1; waitSec(s); b = 1; });\n");
@@ -59,19 +79,20 @@ for (const [name, problem] of await checkParts()) ok(!problem, name + (problem ?
     fs.rmSync(dir, { recursive: true, force: true });
 }
 
-// ---- values for clones, in real Entry too (node tools/entry.mjs tools/selftest/clones)
-{
-    const dir = path.join(ROOT, 'tools/selftest/clones');
-    const run = new Run(await loadEnt((await buildWork(dir, { out: path.join(os.tmpdir(), 'entry-ai-kit-clones.ent') })).file));
+// ---- small works that run in real Entry too (node tools/entry.mjs tools/selftest/clones)
+for (const [n, id, what] of [[1, 'clones', '복제본에 넘긴 값이 제자리에 감'], [1, 'lists', '리스트를 통째로 다루기, 펼쳐 쓰는 반복, 빈 글로 시작하는 변수'], [7, 'extras', '단추, 밀대, 효과, 말 상자, 저절로 들어가는 소리'], [7, 'names', '계산한 이름의 키, 오브젝트, 장면, 신호, 소리'], [7, 'typing', '묻고 답하기, 엔트리와 같은 차례의 무작위 수'], [7, 'outer', '바깥 반복과 이어 붙인 이름, 첫 장면의 시작']]) {
+    if (!part(n)) continue;
+    const dir = path.join(ROOT, 'tools/selftest', id);
+    const run = new Run(await loadEnt((await buildWork(dir, { out: path.join(os.tmpdir(), `entry-ai-kit-${id}.ent`) })).file));
     (await import(url.pathToFileURL(path.join(dir, 'test.mjs')).href)).default(run);
-    ok(!run.failed.length && !run.errors.length, '복제본에 넘긴 값이 제자리에 감' + [...run.failed, ...run.errors].map((x) => '\n     ' + x).join(''));
+    ok(!run.failed.length && !run.errors.length && !run.missing.length, what + [...run.failed, ...run.errors, ...run.missing].map((x) => '\n     ' + x).join(''));
 }
 
 // ---- changes to files, pictures of models, and what AGENTS.md says
-for (const check of [checkEdit, checkViews, checkGuide, checkSolve]) for (const [name, problem] of await check()) ok(!problem, name + (problem ? ': ' + problem : ''));
+for (const check of { 2: [checkEdit, checkGuide], 3: [checkSolve], 4: [checkHints], 5: [checkViews], 7: [checkRecipes] }[only] ?? []) for (const [name, problem] of await check()) ok(!problem, name + (problem ? ': ' + problem : ''));
 
 // ---- 4. mistakes are told with their place
-{
+if (part(6)) {
     fs.mkdirSync(path.join(ROOT, 'out'), { recursive: true });
     const dir = fs.mkdtempSync(path.join(ROOT, 'out', '.selftest-'));
     const kit = url.pathToFileURL(path.join(ROOT, 'tools/kit.mjs')).href;
@@ -92,11 +113,23 @@ for (const check of [checkEdit, checkViews, checkGuide, checkSolve]) for (const 
     const run = new Run(await loadEnt(b.file));
     run.frames(3);
     ok(run.errors.length === 1 && !run.running, `리스트 범위 밖 읽기는 작품을 멈춤 → ${run.errors[0]}`);
+    // a sound the object does not have: Entry says nothing at all, the check does
+    fs.writeFileSync(path.join(dir, 'main.js'), 'let n = 3;\non("start", "a", function () {\n  sound(`박수${n * 2}`);\n});\n');
+    const quiet = new Run(await loadEnt((await buildWork(dir, { out: path.join(dir, 'x.ent') })).file));
+    quiet.frames(3);
+    ok(quiet.missing.length === 1 && /박수6/.test(quiet.missing[0]), `없는 소리를 내면 알림 → ${quiet.missing[0]}`);
+    // names in Korean, for objects too
+    fs.writeFileSync(path.join(dir, 'work.mjs'), work.replace("sprite('a',", "sprite('작은_새',"));
+    fs.writeFileSync(path.join(dir, 'main.js'), 'let 점수 = 0;\nlet 작은_새$체력 = 3;\non("start", "작은_새", function () {\n  작은_새$체력 -= 1;\n  점수 = x("작은_새") + 작은_새$체력;\n});\n');
+    const named = new Run(await loadEnt((await buildWork(dir, { out: path.join(dir, 'x.ent') })).file));
+    named.frames(3);
+    ok(named.get('점수') === 2 && !named.errors.length, '한글로 지은 오브젝트 id 와 변수');
     fs.rmSync(dir, { recursive: true, force: true });
 }
 
 // ---- 5. the works
-for (const id of fs.readdirSync(path.join(ROOT, 'works')).sort()) {
+for (const [i, id] of fs.readdirSync(path.join(ROOT, 'works')).sort().entries()) {
+    if (!part([1, 2, 4, 5, 6][i % 5])) continue;
     const dir = path.join(ROOT, 'works', id);
     if (!fs.existsSync(path.join(dir, 'work.mjs'))) continue;
     try {
@@ -108,5 +141,4 @@ for (const id of fs.readdirSync(path.join(ROOT, 'works')).sort()) {
         ok(problems.length === 0, `works/${id} (블록 ${b.stats.blocks}, ${run.frame}프레임)` + (problems.length ? ': ' + problems.join(' | ') : ''));
     } catch (e) { ok(false, `works/${id}: ${e.message}`); }
 }
-console.log(bad ? `\n실패 ${bad}건` : '\n모두 통과');
 process.exit(bad ? 1 : 0);

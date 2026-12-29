@@ -4,6 +4,8 @@
 // costs when it is entered.
 // Part of the Entry AI kit. Made by spyoham.
 
+import { KEYS } from './builtins.mjs';
+
 export const COUNTER = '__비용';
 // what whole works took in the editor of playentry.org (tools/entry.mjs), over the sum of their blocks
 export const SCALE = 2.1;
@@ -31,6 +33,8 @@ export function withCounter(project) {
     let id = null;
     const count = (name) => { let i = names.indexOf(name); if (i < 0) i = names.push(name) - 1; id = 'cost' + i; };
     const p = { ...project };
+    const messages = new Map((project.messages ?? []).map((m) => [m.id, m.name]));
+    const eventOf = (b) => (b?.type === 'when_message_cast' ? `'msg:${messages.get(b.params[1]) ?? ''}'` : b?.type === 'when_some_key_pressed' ? `'key:${NAMES.get(Number(b.params[1])) ?? b.params[1]}'` : EVENTS[b?.type] ?? '…');
     const value = (b) => {
         if (!b || typeof b !== 'object') return 0;
         const own = /^func_/.test(b.type) ? CALL : /^(string|boolean)Param_/.test(b.type) ? 0.45 : VALUE[b.type];
@@ -49,12 +53,13 @@ export function withCounter(project) {
         return [{ id: 'c', x: 0, y: 0, type: 'change_variable', params: [id, { id: 'n', x: 0, y: 0, type: 'number', params: [String(Math.round(cost * 10))], statements: [] }, null], statements: [] }, ...out];
     }
     const thread = (t) => (t.length > 1 && /^when_|^mouse_|_start$/.test(t[0].type) ? [t[0], ...row(t.slice(1))] : t);
-    p.objects = project.objects.map((o) => ({ ...o, script: JSON.stringify(parsed(o.script).map((t) => { count(`on(${EVENTS[t[0]?.type] ?? '…'}, '${o.id}')`); return thread(t); })) }));
+    p.objects = project.objects.map((o) => ({ ...o, script: JSON.stringify(parsed(o.script).map((t) => { count(`on(${eventOf(t[0])}, '${o.id}')`); return thread(t); })) }));
     p.functions = project.functions.map((f) => (count(nameOf(f)), { ...f, content: JSON.stringify(parsed(f.content).map((t) => t.map((b) => (/^function_create/.test(b.type) && b.statements?.[0]?.length ? { ...b, statements: [row(b.statements[0]), ...b.statements.slice(1)] } : b)))) }));
     p.variables = [...project.variables, ...names.map((_, i) => ({ name: COUNTER + i, id: 'cost' + i, value: '0', variableType: 'variable', visible: false, isCloud: false, isRealTime: false, object: null, x: 0, y: 0 }))];
     return { project: p, names };
 }
-const EVENTS = { when_run_button_click: "'start'", when_scene_start: "'scene'", when_clone_start: "'clone'", when_message_cast: "'msg'", when_some_key_pressed: "'key'", mouse_clicked: "'click'", when_object_click: "'objectClick'" };
+const NAMES = new Map(Object.entries(KEYS).map(([k, v]) => [v, k]));
+const EVENTS = { when_run_button_click: "'start'", when_scene_start: "'scene'", when_clone_start: "'clone'", mouse_clicked: "'click'", mouse_click_cancled: "'clickEnd'", when_object_click: "'objectClick'", when_object_click_canceled: "'objectClickEnd'" };
 /** the first word of the label of a function */
 function nameOf(f) {
     const label = parsed(f.content).flat().find((b) => /^function_create/.test(b.type))?.params[0];

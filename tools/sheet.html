@@ -25,12 +25,13 @@ import { loadAssets } from './runner/assets.js';
 import { Renderer } from './runner/render.js';
 import { Overlay, OVERLAY_CSS } from './runner/ui.js';
 import { measureTextBox } from './runner/text.js';
+import { Eyes } from './eyes.js';
 
 const TYPES = { png: 'image/png', jpg: 'image/jpeg', svg: 'image/svg+xml' };
 const AUTO = [5, 60, 180, 420, 900];        // when the test takes no pictures itself
 const MOST = 9;
 
-window.runTest = async ({ test, frames, seed, all, quiet, tessvm, plays }) => {
+window.runTest = async ({ test, frames, seed, all, quiet, tessvm, plays, added = [] }) => {
     const style = document.createElement('style');
     style.textContent = OVERLAY_CSS;
     document.head.append(style);
@@ -48,11 +49,15 @@ window.runTest = async ({ test, frames, seed, all, quiet, tessvm, plays }) => {
     const overlay = new Overlay(stage, vm);
     overlay.setScale(1);
     const shots = [];
+    const eyes = new Eyes(renderer, vm);
     const take = (name) => {
         run.look(name);
         const image = renderer.snapshot();
+        if (vm.askToken) overlay.showAsk(false);
         overlay.update();
-        shots.push({ name, frame: vm.frame, image, over: overlay.root.cloneNode(true) });
+        shots.push({ name, frame: run.frame, image, over: overlay.root.cloneNode(true) });
+        eyes.look(name, (id) => !added.includes(id), overlay.covers);
+        overlay.hideAsk();
     };
     run.onShot = (name) => { if (shots.length < MOST) take(name); };
     let testError = null;
@@ -84,7 +89,7 @@ window.runTest = async ({ test, frames, seed, all, quiet, tessvm, plays }) => {
         sheet.append(figure);
         await img.decode();
     }));
-    return { shots: shots.length, summary: run.summary({ all, quiet }), unknown: [...new Set(vm.unknown.map(([t]) => t))], errors: run.errors, failed: run.failed, hints: run.hints, testError };
+    return { shots: shots.length, summary: run.summary({ all, quiet, added }), unknown: [...new Set(vm.unknown.map(([t]) => t))], errors: run.errors, failed: run.failed, missing: run.missing, hints: [...run.hints, ...eyes.hints], testError, ran: run.ran, all: run.costOf.map((c) => c.name) };
 };
 </script>
 </body>

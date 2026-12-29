@@ -6,6 +6,7 @@ import { pick } from './runner/collide.js';
 import { keyCode } from './builtins.mjs';
 import { withCounter, COUNTER, SCALE } from './cost.mjs';
 import { search, actionsOf } from './solve.mjs';
+import { STEPS, moment } from './steps.js';
 
 function seeded(seed) {
     let s = seed >>> 0;
@@ -20,6 +21,8 @@ function seeded(seed) {
     return next;
 }
 
+/** Entry keeps "3" and 3 alike */
+const plain = (v) => (typeof v === 'string' && v !== '' && String(Number(v)) === v ? Number(v) : typeof v === 'boolean' ? Number(v) : v);
 const round = (v) => (typeof v === 'number' ? Math.round(v * 100) / 100 : v);
 const short = (v, n = 60) => { const s = typeof v === 'string' ? JSON.stringify(v) : String(v); return s.length > n ? s.slice(0, n) + '…' : s; };
 
@@ -28,25 +31,28 @@ export class Run {
      * start: false makes it ready only (the pictures have to be loaded first: begin() starts it).
      * plays: what solve() found in an earlier run; searching: false only repeats them
      */
-    constructor(project, { seed = 1, tessvm = 'auto', host = {}, start = true, plays = [], searching = true } = {}) {
+    constructor(project, { seed = 1, tessvm = 'auto', host = {}, start = true, plays = [], searching = true, trace = false } = {}) {
         this.plays = plays;
         this.searching = searching;
         this.solved = [];               // what solve() found, for the next run
         this.did = [];                  // everything done to the work so far
         this.held = [];                 // keys solve() holds
+        this.let = new Map();           // what was let go -> in which frame
         this.random = seeded(seed);
         this.places = new Map();
         this.shots = 0;
         this.onFrame = null;            // after every frame
         this.onShot = null;             // (name): takes a picture of the stage
         this.answers = [];
+        this.passed = 0;                // frames before the last restart(), and the errors
+        this.kept = [];
         this.failed = [];
         this.seen = new Map();          // what look() found: what -> where
         this.times = [];
         this.costs = [];                // what every frame would take in the real Entry, about, in ms
         const counted = withCounter(project);
         this.vm = new Vm(counted.project, {
-            mode: 'entry', clock: 'frame', tessvm, random: this.random, spinLimit: 5000,
+            mode: 'entry', clock: 'frame', tessvm, random: this.random, spinLimit: 5000, trace,
             host: { ...host, answer: () => (this.answers.length ? this.answers.shift() : undefined), nickname: () => '시험' },
         });
         const at = counted.names.map((name, i) => ({ name, i: this.vm.model.globals.findIndex((v) => v.name === COUNTER + i), ms: 0 }));
@@ -56,7 +62,7 @@ export class Run {
     }
     begin() { this.vm.start(); return this; }
     /** a picture of the stage as it is now, for the sheet out/<name>.png (none without a browser) */
-    shot(name = `${this.vm.frame}프레임`) { this.shots++; this.onShot?.(String(name)); return this; }
+    shot(name = `${this.frame}프레임`) { this.shots++; this.onShot?.(String(name)); return this; }
     /** looks for texts that do not fit: only where they can be measured (in a browser). name: the picture */
     look(name) {
         const box = (e) => { const w = e.width * Math.abs(e.scaleX), h = e.height * Math.abs(e.scaleY); const left = e.x - (e.lineBreak || e.textAlign === 0 ? w / 2 : e.textAlign === 1 ? 0 : w); return { e, left, right: left + w, top: e.y + h / 2, bottom: e.y - h / 2, w, h }; };
@@ -91,19 +97,32 @@ export class Run {
         return this;
     }
     seconds(s) { return this.frames(Math.round(s * this.vm.fps)); }
-    keyDown(k) { this._do(['keyDown', keyCode(k)]); return this; }
-    keyUp(k) { this._do(['keyUp', keyCode(k)]); return this; }
+    // (nobody lets go and presses again within one frame: pressed anew right after, a frame passes first)
+    _again(what) { if (this.let.get(what) === this.frame) this.frames(1); }
+    keyDown(k) { this._again(keyCode(k)); this._do(['keyDown', keyCode(k)]); return this; }
+    keyUp(k) { this._do(['keyUp', keyCode(k)]); this.let.set(keyCode(k), this.frame); return this; }
     /** holds a key for n frames */
     press(k, n = 1) { this.keyDown(k); this.frames(n); return this.keyUp(k); }
     mouse(x, y) { this._do(['mouse', x, y]); return this; }
-    mouseDown(x, y) { if (x !== undefined) this.mouse(x, y); this._do(['mouseDown']); return this; }
-    mouseUp() { this._do(['mouseUp']); return this; }
+    mouseDown(x, y) { this._again('mouse'); if (x !== undefined) this.mouse(x, y); this._do(['mouseDown']); return this; }
+    mouseUp() { this._do(['mouseUp']); this.let.set('mouse', this.frame); return this; }
     /** drags from one place to another in n frames, then lets go */
     drag(x1, y1, x2, y2, n = 20) { this.mouseDown(x1, y1); this.frames(1); for (let k = 1; k <= n; k++) { this.mouse(x1 + ((x2 - x1) * k) / n, y1 + ((y2 - y1) * k) / n); this.frames(1); } return this.mouseUp(); }
-    /** presses the pointer at (x, y), n frames, lets go */
-    click(x, y, n = 1) { this.mouseDown(x, y); this.frames(n); return this.mouseUp(); }
-    /** the next thing typed into "ask and wait" */
+    /** where the n-th one of an object that is seen is (its clones too), or null. When something else would be pressed there, that is a mistake */
+    _middle(id, n) {
+        const t = this.vm.targetById.get(id);
+        if (!t) this.object(id);
+        const e = [t.entity, ...t.clones].filter((o) => o.visible)[n - 1];
+        if (!e || t.sceneId !== this.vm.sceneId) return null;
+        const x = e.x + (e.type === 'textBox' && !e.lineBreak && e.textAlign ? (e.textAlign === 1 ? 1 : -1) * e.width * e.scaleX / 2 : 0);
+        const hit = pick(this.vm.displayList, x, e.y);
+        if (hit !== e && (t.hats?.objDown?.length || t.hats?.objUp?.length)) this.failed.push(`t.click('${id}'): 그 자리를 누르면 ${hit ? `앞에 있는 ${hit.target.id} 이(가) 눌림 (objects 에서 ${id} 를 더 앞에 두거나 ${hit.target.id} 도 눌리게)` : '아무것도 눌리지 않음 (그림의 빈 곳)'}`);
+        return [x, e.y];
+    }
+    /** what is typed into the question that is open ("ask and wait"), or into the next one */
     answer(text) { this._do(['answer', String(text)]); return this; }
+    /** from now on the clock on the wall (dateHour() …) shows this: clock(7, 29, 50), clock('07:29'), clock('2026-12-25 07:29'). A test begins on 2026-01-01 at 9 o'clock */
+    clock(...at) { moment(0, ...at); this._do(['clock', at]); return this; }
 
     /** does one thing to the work; note: false when it is only done again */
     _do(what, note = true) {
@@ -111,7 +130,7 @@ export class Run {
         if (note) this.did.push(what);
         if (name === 'tick') { for (let i = 0; i < a && vm.running; i++) vm.tick(); } else if (name === 'keyDown') vm.keyDown(a); else if (name === 'keyUp') vm.keyUp(a);
         else if (name === 'mouse') vm.mouseMove(a, b); else if (name === 'mouseDown') vm.mouseDown(pick(vm.displayList, vm.mouse.x, vm.mouse.y)); else if (name === 'mouseUp') vm.mouseUp();
-        else if (name === 'answer') this.answers.push(a); else if (name === 'set') vm.globalSet[a](b);
+        else if (name === 'answer') { if (vm.askToken && !this.answers.length) vm.submitAnswer(a); else this.answers.push(a); } else if (name === 'clock') vm.epoch = moment(vm.epoch + vm.clockMs, ...a) - vm.clockMs; else if (name === 'set') vm.globalSet[a](b); else if (name === 'list') { vm.lists[a].length = 0; for (const v of b) vm.lists[a].push(plain(v)); }
     }
     /** the work from its beginning, everything that was done, then a play: as fast as it goes */
     back(play, actions) {
@@ -126,11 +145,19 @@ export class Run {
         vm.mouse.x = vm.mouse.y = 0;
         vm.start();
         for (const what of this.did) this._do(what, false);
-        for (const [a, n] of play) { this.hold(actions[a]); for (let i = 0; i < n && vm.running; i++) vm.tick(); }
+        for (const [a, n] of play) { this._keys(actions[a]); for (let i = 0; i < n && vm.running; i++) vm.tick(); }
         for (const c of this.costOf) vm.globalSet[c.i](0);
     }
-    /** holds exactly these keys */
-    hold(keys) {
+    /** the work from its beginning, as when a person presses stop and start: what was done and set before is gone */
+    restart() {
+        this.did.length = 0;
+        this.passed = this.frame;
+        this.kept.push(...this.vm.errors);
+        this.back([], []);
+        return this;
+    }
+    /** holds exactly these keys, for solve() */
+    _keys(keys) {
         for (const k of this.held) if (!keys.includes(k)) this.vm.keyUp(k);
         for (const k of keys) if (!this.held.includes(k)) this.vm.keyDown(k);
         this.held = keys;
@@ -163,7 +190,7 @@ export class Run {
         if (known?.ok) {
             this.back(known.play, actions);
             if (this.vm.running && o.goal(this)) r = known;
-            this.hold([]);
+            this._keys([]);
             this.back([], actions);
         }
         if (!r) try { r = search(this, o); } catch (e) { r = { ok: false, play: [], tries: 0, note: e.message }; }
@@ -180,9 +207,11 @@ export class Run {
         this.places.set(name, i);
         return i;
     }
-    get(name) { return this.vm.globalGet[this._global(name)](); }
-    set(name, value) { this._do(['set', this._global(name), value]); return this; }
-    list(name) { const i = this.vm.model.lists.findIndex((v) => v.name === name); if (i < 0) throw new Error(`리스트 ${name} 이 없습니다`); return this.vm.lists[i].map((v) => (typeof v === 'string' && v !== '' && String(Number(v)) === v ? Number(v) : v)); }
+    get(name) { if (this.vm.model.lists.some((v) => v.name === name)) return this.list(name); return this.vm.globalGet[this._global(name)](); }
+    /** a variable, or a whole list when the value is an array */
+    set(name, value) { this._do(Array.isArray(value) ? ['list', this._list(name), value.slice()] : ['set', this._global(name), value]); return this; }
+    _list(name) { const i = this.vm.model.lists.findIndex((v) => v.name === name); if (i < 0) throw new Error(`리스트 ${name} 이 없습니다 (있는 것: ${this.vm.model.lists.map((v) => v.name).slice(0, 30).join(', ') || '없음'})`); return i; }
+    list(name) { return this.vm.lists[this._list(name)].map(plain); }
     /** the variables of the object itself (rock$y -> y) */
     _vars(e) { return Object.fromEntries(e.target.model.locals.map((l, i) => [l.name.replace(/^[^$]+\$/, ''), e.v?.[i]])); }
     _entity(e, id) {
@@ -196,17 +225,25 @@ export class Run {
         return { ...this._entity(t.entity, id), clones: t.clones.map((c) => this._entity(c, id)) };
     }
     get errors() {
-        const hint = (m) => (/value (to|from) array/.test(m) ? m + ' (리스트 범위 밖: 없는 번째를 읽거나 바꾸거나 지움)' : /Maximum call stack/.test(m) ? m + ' (재귀가 너무 깊음)' : m || '(엔트리가 멈추는 오류)');
-        return this.vm.errors.map((e) => `오브젝트 ${e.target || '?'}: ${hint(e.message)}`);
+        const list = (e) => { const i = this.vm.lists.indexOf(e.list); return i < 0 ? '리스트' : '리스트 ' + this.vm.model.lists[i].name; };
+        const hint = (m) => (/Maximum call stack/.test(m) ? m + ' (재귀가 너무 깊음)' : m || '(엔트리가 멈추는 오류)');
+        return [...this.kept, ...this.vm.errors].map((e) => `오브젝트 ${e.target || '?'}: ` + (e.does ? (e.list ? `${list(e)}에 없는 ${short(round(e.index), 20)}번째${e.does} (길이 ${e.length})` : `리스트에 없는 번째${e.does}`) : hint(e.message)));
     }
-    get frame() { return this.vm.frame; }
+    /** the errors with the line of the source, when the run was made with trace: true. built: what buildWork gives */
+    explained(built) { return this.errors.map((m, i) => { const at = built.lineOf([...this.kept, ...this.vm.errors][i].block); return at ? `${m}\n      ${at}` : m; }); }
+    /** frames so far (those before a restart too) */
+    get frame() { return this.passed + this.vm.frame; }
     get running() { return this.vm.running; }
+    /** sounds that were asked for and are not there: Entry says nothing, and nothing is heard */
+    get missing() { return [...(this.vm.missingSounds?.values() ?? [])].map(([o, s]) => `오브젝트 ${o}: 소리 ${short(s, 20)}`); }
+    /** functions and scripts that ran: names as in "많이 쓰는 곳" */
+    get ran() { return this.costOf.filter((c) => c.ms > 0).map((c) => c.name); }
     /** counts as a failure of the check when cond is not true */
     expect(cond, message) { if (!cond) this.failed.push(message ?? '기대와 다름'); return this; }
     log(...a) { console.log('  [test]', ...a); return this; }
 
     /** quiet: names of variables and lists that are not the work's own (parts, models, hidden ones) */
-    summary({ all = false, quiet = [] } = {}) {
+    summary({ all = false, quiet = [], added = [] } = {}) {
         const skip = new Set(all ? [] : quiet);
         for (const v of this.vm.model.globals) if (v.name.startsWith(COUNTER)) skip.add(v.name);
         const vm = this.vm;
@@ -214,19 +251,19 @@ export class Run {
         const sorted = this.costs.slice().sort((a, b) => a - b);
         const usual = sorted[Math.floor(sorted.length * 0.9)] ?? 0;
         const ms = (v) => (v < 10 ? v.toFixed(1) : v.toFixed(0));
-        out.push(`실행: ${vm.frame}프레임 (${(vm.frame / vm.fps).toFixed(1)}초), ${vm.running ? '도는 중' : '멈춤'}, 살아 있는 스크립트 ${vm.liveThreads()}개`);
+        out.push(`실행: ${this.frame}프레임 (${(this.frame / vm.fps).toFixed(1)}초), ${vm.running ? '도는 중' : '멈춤'}, 살아 있는 스크립트 ${vm.liveThreads()}개`);
         const limit = 1000 / vm.fps;
-        out.push(`실제 엔트리에서의 어림: 한 프레임에 보통 ${ms(usual)} ms, 가장 무거울 때 ${ms(sorted.at(-1) ?? 0)} ms (한도 ${ms(limit)} ms)` + (usual > limit * 0.8 ? ` → 초당 ${Math.max(1, Math.round(1000 / Math.max(limit, usual * 1.1)))}프레임쯤으로 느립니다. AGENTS.md 의 "Speed" 대로 줄입니다` : ''));
+        out.push(`실제 엔트리에서의 어림: 한 프레임에 보통 ${ms(usual)} ms, 가장 무거울 때 ${ms(sorted.at(-1) ?? 0)} ms (한도 ${ms(limit)} ms)` + (usual > limit ? ` → 초당 ${Math.max(1, Math.round(1000 / (usual * 1.1)))}프레임쯤으로 느립니다. AGENTS.md 의 "Speed" 대로 줄입니다` : usual > limit * 0.7 ? ' → 한도 안: 이 컴퓨터에서는 괜찮고 느린 컴퓨터에서는 조금 끊길 수 있음' : (sorted.at(-1) ?? 0) > limit ? ' → 괜찮음 (한도를 넘은 것은 잠깐)' : ''));
         const total = this.costOf.reduce((s, c) => s + c.ms, 0);
-        if (all || usual > limit * 0.8) out.push('  많이 쓰는 곳: ' + this.costOf.filter((c) => c.ms > total * 0.02).sort((a, b) => b.ms - a.ms).slice(0, all ? 20 : 6).map((c) => `${c.name} ${Math.round((c.ms / total) * 100)}%`).join(', '));
+        if (all || usual > limit * 0.7) out.push('  많이 쓰는 곳: ' + this.costOf.filter((c) => c.ms > total * 0.02).sort((a, b) => b.ms - a.ms).slice(0, all ? 20 : 6).map((c) => `${c.name} ${Math.round((c.ms / total) * 100)}%`).join(', '));
         if (vm.scenes.length > 1) out.push(`장면: ${vm.scenes.find((s) => s.id === vm.sceneId)?.name}`);
         const globals = vm.model.globals.map((v, i) => [v.name, vm.globalGet[i]()]).filter(([n]) => !skip.has(n));
         if (globals.length) out.push('변수: ' + globals.map(([n, v]) => `${n}=${short(round(v), 30)}`).join(', '));
         vm.model.lists.forEach((v, i) => skip.has(v.name) || out.push(`리스트 ${v.name}: ${vm.lists[i].length}개` + (vm.lists[i].length ? ` [${vm.lists[i].slice(0, 8).map((x) => short(round(x), 16)).join(', ')}${vm.lists[i].length > 8 ? ', …' : ''}]` : '')));
-        out.push('오브젝트 (앞에서 뒤로):');
-        const most = all ? Infinity : 24;
-        if (vm.targets.length > most) out.push(`  (${vm.targets.length}개 가운데 ${most}개, --all 로 모두 봄)`);
-        for (const t of vm.targets.slice(0, most)) {
+        // what is on the stage now; the other scenes and what the kit put in only with --all
+        const here = vm.targets.filter((t) => all || (t.sceneId === vm.sceneId && !added.includes(t.id))), most = all ? Infinity : 24, left = vm.targets.length - Math.min(here.length, most);
+        out.push(`오브젝트 (앞에서 뒤로${left ? `, ${left}개는 다른 장면이거나 키트의 것: --all` : ''}):`);
+        for (const t of here.slice(0, most)) {
             const o = this.object(t.id);
             const one = (e) => `(${e.x}, ${e.y})${e.visible ? '' : ' 숨김'} 크기 ${e.size}` + (e.costume ? ` 모양 ${e.costume}` : '') + (t.objectType === 'textBox' ? ` 글 ${short(e.text, 50)}` : '') +
                 (e.says ? ` 말 ${short(e.says, 30)}` : '') + (e.strokes ? ` 선 ${e.strokes}` : '') + (e.fills ? ` 채우기 ${e.fills}` : '') + (e.stamps ? ` 도장 ${e.stamps}` : '');
@@ -237,3 +274,4 @@ export class Run {
         return out.join('\n');
     }
 }
+Object.assign(Run.prototype, STEPS);

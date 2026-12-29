@@ -6,6 +6,8 @@ import path from 'node:path';
 import url from 'node:url';
 import { colour, mix } from './colour.mjs';
 import { pngFile } from './png.mjs';
+import { svgPicture, DENSITY, css } from './svg.mjs';
+import { buttonPictures, panel, textPicture, person, scenery } from './art.mjs';
 export { model, packModels } from './model.mjs';
 export { views, noise3 } from './views.mjs';
 export { colour, mix };
@@ -19,35 +21,72 @@ export function pngSize(buf) {
     return { w: buf.readUInt32BE(16), h: buf.readUInt32BE(20) };
 }
 
-// a picture from a function of the point: f(x, y) -> a colour or null. Edges are smoothed by
-// asking 3 x 3 points a pixel.
+/** a picture from its pixels. w, h: in pixels; density: pixels for one stage unit */
+const pixels = (name, w, h, rgba, density) => ({ name, w, h, rgba, density, get buf() { const buf = encodePng(w, h, rgba); Object.defineProperty(this, 'buf', { value: buf, enumerable: true, writable: true }); return buf; } });
+/** every pixel twice, so that it goes together with finer pictures */
+function doubled(p) {
+    if (p.density === DENSITY) return p;
+    const out = new Uint32Array(p.w * p.h * 4), from = new Uint32Array(p.rgba.buffer, p.rgba.byteOffset, p.w * p.h), w2 = p.w * 2;
+    for (let y = 0; y < p.h; y++) for (let x = 0; x < p.w; x++) { const c = from[y * p.w + x], o = y * 2 * w2 + x * 2; out[o] = out[o + 1] = out[o + w2] = out[o + w2 + 1] = c; }
+    return pixels(p.name, w2, p.h * 2, new Uint8Array(out.buffer), DENSITY);
+}
+// a picture from a function of the point: f(x, y) -> a colour or null. Two pixels for one stage unit, and edges
+// are smoothed by asking 2 x 2 points a pixel. Not smooth: f is asked once a unit, with whole numbers.
 function painted(name, w, h, f, smooth = true) {
     w = Math.max(1, Math.round(w)); h = Math.max(1, Math.round(h));
+    const d = smooth ? DENSITY : 1, n = smooth ? 2 : 1;
+    w *= d; h *= d;
     const rgba = new Uint8Array(w * h * 4);
-    const n = smooth ? 3 : 1;
+    let last = null, q = null;          // (most points have the colour of the one before)
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
         let r = 0, g = 0, b = 0, a = 0;
         for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-            // one point a pixel: the pixel's own whole-number coordinates
-            const c = n === 1 ? f(x, y) : f(x + (i + 0.5) / n, y + (j + 0.5) / n);
+            const c = n === 1 ? f(x, y) : f((x + (i + 0.5) / n) / d, (y + (j + 0.5) / n) / d);
             if (!c) continue;
-            const q = colour(c);
+            if (c !== last || typeof c !== 'string') { last = c; q = colour(c); }
             r += q[0] * q[3]; g += q[1] * q[3]; b += q[2] * q[3]; a += q[3];
         }
         const o = (y * w + x) * 4;
         if (a > 0) { rgba[o] = Math.round(r / a); rgba[o + 1] = Math.round(g / a); rgba[o + 2] = Math.round(b / a); rgba[o + 3] = Math.round(a / (n * n)); }
     }
-    return { name, buf: encodePng(w, h, rgba), w, h, rgba };
+    return doubled(pixels(name, w, h, rgba, d));
 }
-/** the pixels of a picture made here or of a PNG file next to the work (for pic.layers) */
-const inside = (p) => { if (!p.rgba) throw new Error(`pic.layers: '${p.name}' 는 코드로 만든 그림이 아닙니다 (pic.file 은 겹칠 수 없음)`); return p; };
+/** the pixels of a picture made here (for pic.layers) */
+const inside = (p) => { if (!p.rgba) throw new Error(`pic.layers: '${p.name}' 는 겹칠 수 없는 그림입니다 (${p.svg ? 'pic.svg 는 그 안에 함께 그립니다' : 'pic.file'})`); return doubled(p); };
+
+// covers: a picture that hides everything behind its whole width and height (a background: see backgroundsBehind in scan.mjs)
+const solid = (c) => /^#([\da-f]{3}|[\da-f]{6})$/i.test(String(c));
+function filled(w, h, markup) {
+    const first = String(markup).replace(/<!--.*?-->/gs, '').replace(/^\s*<defs>.*?<\/defs>/s, '').match(/^\s*<rect\b([^>]*)>/)?.[1];
+    if (!first || /opacity|transform|filter|\sr[xy]=/.test(first)) return false;
+    const of = (k) => first.match(new RegExp(`(?:^|\\s)${k}\\s*=\\s*(["'])(.*?)\\1`))?.[2], long = (v, all) => v === '100%' || Number(v) >= all;
+    const fill = of('fill') ?? '';
+    return Number(of('x') ?? 0) <= 0 && Number(of('y') ?? 0) <= 0 && long(of('width'), w) && long(of('height'), h) && (solid(fill) || (/^url\(#(?!ball|top)/.test(fill) && !/stop-opacity/.test(markup)));
+}
 
 /** Pictures. Every one takes a last { name } (the name `costume('name')` finds it by). */
 export const pic = {
     /** a PNG file of the work's folder */
     file: (file, { name } = {}) => ({ name: name ?? String(file).replace(/^.*[\\/]/, '').replace(/\.png$/i, ''), file }),
     /** one transparent pixel: for an object that only draws with the pen */
-    blank: ({ name = 'blank' } = {}) => ({ name, buf: encodePng(1, 1, new Uint8Array(4)), w: 1, h: 1 }),
+    blank: ({ name = 'blank' } = {}) => ({ name, buf: encodePng(1, 1, new Uint8Array(4)), w: 1, h: 1, density: 1 }),
+    /**
+     * A drawing written as SVG, w x h stage units (0, 0 upper left): pic.svg(60, 60, `<circle cx="30" cy="30" r="26" fill="#e63946"/>`).
+     * Ready to use in it: fill="url(#ball)" (light and shade over a round thing: draw it once more on top), "url(#top)" (over a flat thing),
+     * filter="url(#shadow)", "url(#glow)", "url(#blur)". <text data-fit="80"> is never wider than 80.
+     */
+    svg: (w, h, markup, { name = 'svg' } = {}) => Object.assign(svgPicture(w, h, markup, { name }), { covers: filled(w, h, markup) }),
+    /** large letters as a picture (a title, a sign): { size, color, gradient: [upper, lower], outline, outlineWidth, shadow, bold }. \n makes lines */
+    text: (text, options) => Object.assign(textPicture(text, options), { words: true }),
+    /** a rounded plate for texts to stand on: { color, border, radius, title, titleColor } */
+    panel: (w, h, options) => Object.assign(panel(w, h, options), { plate: true }),
+    /**
+     * a person: { size (height), view: 'full' 'bust', face, hair, hairColor, skin, shirt, pants, shoes, hat, hatColor, pose, side: true (looks right), blink: true (eyes shut) }.
+     * face: calm smile laugh sad angry surprised wink sleep worried. hair: short spiky bob long tail curly none. hat: cap crown straw wizard helmet. pose: stand walk1 walk2 cheer point hold
+     */
+    person: (options) => person(options),
+    /** a background: hills forest city sea desert snow cave room pattern, { time: 'day' 'sunset' 'night' 'dawn', ground: height of the ground, seed, color (pattern, room) } */
+    scene: (kind, options) => Object.assign(scenery(kind, options), { covers: true }),
     rect: (w, h, fill, { name = 'rect', radius = 0, border = null, borderWidth = 2 } = {}) => painted(name, w, h, (x, y) => {
         const dx = Math.max(radius - x, x - (w - radius), 0), dy = Math.max(radius - y, y - (h - radius), 0);
         const d = Math.hypot(dx, dy);
@@ -86,11 +125,12 @@ export const pic = {
     }, radius > 0),
     /** pictures laid over each other: [[picture, x, y], ...], x and y where its upper left corner goes; the first is the lowest */
     layers: (w, h, list, { name = 'layers' } = {}) => {
+        w = Math.round(w) * DENSITY; h = Math.round(h) * DENSITY;
         const out = new Uint8Array(w * h * 4);
         for (const [p, px = 0, py = 0] of list) {
-            const { rgba, w: pw, h: ph } = inside(p);
+            const { rgba, w: pw, h: ph } = inside(p), left = Math.round(px * DENSITY), up = Math.round(py * DENSITY);
             for (let y = 0; y < ph; y++) for (let x = 0; x < pw; x++) {
-                const tx = Math.round(px) + x, ty = Math.round(py) + y;
+                const tx = left + x, ty = up + y;
                 if (tx < 0 || ty < 0 || tx >= w || ty >= h) continue;
                 const a = (y * pw + x) * 4, b = (ty * w + tx) * 4;
                 const sa = rgba[a + 3] / 255, da = out[b + 3] / 255, oa = sa + da * (1 - sa);
@@ -99,7 +139,7 @@ export const pic = {
                 out[b + 3] = Math.round(oa * 255);
             }
         }
-        return { name, buf: encodePng(w, h, out), w, h, rgba: out };
+        return pixels(name, w, h, out, DENSITY);
     },
     /** f(x, y) -> a colour or null, for every pixel (x, y whole numbers from 0); { smooth: true } asks 9 points inside each pixel instead */
     paint: (w, h, f, { name = 'paint', smooth = false } = {}) => painted(name, w, h, f, smooth),
@@ -133,20 +173,77 @@ export function sprite(id, { name = id, pictures = [pic.blank()], sounds = [], x
     return { kind: 'sprite', id, name, pictures, sounds, scene, rotateMethod, entity: { x, y, scaleX, scaleY, rotation, direction, visible } };
 }
 
+/**
+ * A button with its text on it: gets lighter under the mouse, goes down when pressed, clicks. In the code:
+ * on('objectClick', 'id', function () { ... }). { text, x, y, width, height, color, textColor, fontSize, scene, visible, sound: false }
+ */
+export function button(id, { text = '확인', name = [text].flat()[0], state = null, chosen = null, x = 0, y = 0, width, height, color, textColor, fontSize, radius, scale = 1, visible = true, scene = null, sound: noise = 'click', sounds = [] } = {}) {
+    const given = Object.fromEntries(Object.entries({ width, height, color, textColor, fontSize, radius }).filter(([, v]) => v !== undefined));
+    const texts = [text].flat(), each = chosen ? 4 : 3;
+    const o = sprite(id, { name, pictures: texts.flatMap((t, i) => buttonPictures(t, { ...given, chosen: !!chosen, name: texts.length > 1 ? String(i + 1) : '' })), sounds: [...(noise ? [sfx(noise)] : []), ...sounds], x, y, scale, visible, scene, rotateMethod: 'none' });
+    o.source = `let ${id}$look = 1;
+// 단추 "${String(texts[0]).replace(/\s+/g, ' ')}": 마우스를 올리면 밝게, 누르면 들어가게
+on(['start', 'scene'], '${id}', function () {
+    for (;;) {
+        let look = touching('mouse') ? (mouseDown() ? 3 : 2) : 1;
+${chosen ? `        if (look < 3 && (${chosen})) { look = 4; }\n` : ''}${state ? `        look += (clamp(${state}, 1, ${texts.length}) - 1) * ${each};\n` : ''}        if (look != ${id}$look) { ${id}$look = look; costume(look); }
+    }
+});
+${noise ? `on('objectClick', '${id}', function () { sound('${noise}'); });\n` : ''}`;
+    return o;
+}
+
+/**
+ * A slider that sets a variable of main.js while the work runs: slider('fast', { value: 'SPEED', min: 1, max: 10, step: 1, label: '속도', x, y, width, color, scene }).
+ * It begins where the variable is. Gives three objects (put them into objects as they come).
+ */
+export function slider(id, { value, min = 0, max = 10, step = 1, label = value, x = 0, y = 0, width = 120, color = '#4f80ff', textColor = '#ffffff', scene = null, visible = true } = {}) {
+    if (!value) throw new Error(`slider('${id}', { value: 'SPEED', min, max }): value 는 main.js 의 변수 이름입니다`);
+    const c = css(color), knob = sprite(id, { name: `${label} 손잡이`, x, y, scene, visible, rotateMethod: 'none', pictures: [svgPicture(20, 20, `<g filter="url(#shadow)"><circle cx="10" cy="9" r="7.5" fill="#fff" stroke="${c}" stroke-width="3"/></g>`)] });
+    const track = sprite(id + '_track', { name: `${label} 밀대`, x, y, scene, visible, pictures: [svgPicture(width + 10, 10, `<rect x="1" y="1" width="${width + 8}" height="8" rx="4" fill="#0b0f22" opacity=".45"/><rect x="2" y="2" width="${width + 6}" height="6" rx="3" fill="${c}" opacity=".75"/>`)] });
+    const words = textBox(id + '_label', { name: `${label} 글`, text: label, x, y: y + 17, fontSize: 12, bold: true, color: textColor, scene, visible });
+    knob.source = `let ${id}$drag = 0;
+// 밀대: ${value} 를 ${min} 에서 ${max} 까지
+on(['start', 'scene'], '${id}', function () {
+    let held = 0;
+    for (;;) {
+        let down = mouseDown();
+        if (down && held == 0 && Math.abs(mouseX() - ${x}) < ${width / 2 + 14} && Math.abs(mouseY() - ${y}) < 14) { ${id}$drag = 1; }
+        if (!down) { ${id}$drag = 0; }
+        if (${id}$drag == 1) { ${value} = ${min} + Math.round(clamp((mouseX() - ${x - width / 2}) / ${width}, 0, 1) * ${(max - min) / step}) * ${step}; }
+        setX(${x - width / 2} + (clamp(${value}, ${min}, ${max}) - ${min}) * ${width / (max - min)});
+        held = down;
+    }
+});
+on(['start', 'scene'], '${id}_label', function () { let was = ''; for (;;) { if (${value} != was) { was = ${value}; write(\`${label} \${was}\`); } } });
+`;
+    return [knob, words, track];
+}
+
 const ALIGN = { center: 0, left: 1, right: 2 };
+/** about how wide a text is on one line */
+const wide = (text, fontSize) => Math.max(...String(text).split('\n').map((l) => [...l].reduce((w, c) => w + (/[\u1100-\uffff]/.test(c) ? 0.95 : /[A-Z0-9%@&+=]/.test(c) ? 0.66 : c === ' ' ? 0.32 : 0.54), 0))) * fontSize;
 /**
  * A text box. width / height: the box in stage units (used when lineBreak is true: the text wraps inside it;
  * without lineBreak the box grows with the text, on one line). `write(text)` changes the text.
+ * plate: a plate behind it for a text that is always seen: its width, or { width, height, color, … } (as pic.panel), or true (as wide as the text).
  */
 export function textBox(id, { name = id, text = '', x = 0, y = 0, width = 200, height = 30, fontSize = 20, color = '#000000', bgColor = 'transparent',
-    align = 'center', lineBreak = false, bold = false, italic = false, font = 'Nanum Gothic', visible = true, scene = null } = {}) {
+    align = 'center', lineBreak = false, bold = false, italic = false, font = 'Nanum Gothic', visible = true, scene = null, plate = null } = {}) {
     if (text === '') text = ' ';          // (Entry shows the name of the object when there is no text)
     if (!(align in ALIGN)) throw new Error(`textBox ${id}: align is 'left', 'center' or 'right'`);
-    return {
+    const box = {
         kind: 'textBox', id, name, text, scene, rotateMethod: 'free', pictures: [], sounds: [],
         entity: { x, y, scaleX: 1, scaleY: 1, rotation: 0, direction: 90, colour: color, bgColor, font: `${bold ? 'bold ' : ''}${italic ? 'italic ' : ''}${fontSize}px ${font}`,
             textAlign: ALIGN[align], lineBreak, bold, italic, underLine: false, strike: false, fontSize, width, height, visible },
     };
+    if (!plate) return box;
+    if (!visible) throw new Error(`textBox '${id}': plate 는 늘 보이는 글에 붙습니다. 나타났다 사라지는 글의 판은 pic.panel 을 그림으로 가진 sprite 로 따로 둡니다`);
+    const { width: pw, height: ph, ...look } = typeof plate === 'object' ? plate : { width: plate === true ? undefined : plate };
+    const lines = String(text).split('\n').length, line = fontSize * 1.2;
+    const w = pw ?? (lineBreak ? width + 24 : String(text).trim() ? Math.ceil(wide(text, fontSize)) + 30 : 300), h = ph ?? (lineBreak ? height + 18 : Math.ceil(line * lines) + 12);
+    // (without lineBreak x is the left end of a text to the left, and y the middle of its first line)
+    return [box, sprite(id + '_plate', { name: `${name} 판`, scene, x: lineBreak || align === 'center' ? x : align === 'left' ? x + w / 2 - 14 : x - w / 2 + 14, y: lineBreak ? y : y - (line * (lines - 1)) / 2 - 1, pictures: [pic.panel(w, h, { color: '#22306b', ...look })] })];
 }
 
 /* ---------------------------------------------------------------- sounds --- */
@@ -158,6 +255,25 @@ export function sfx(which, { name = which } = {}) {
     if (!Object.hasOwn(table, which)) throw new Error(`sfx('${which}') 는 없습니다 (${Object.keys(table).join(', ')})`);
     return { name, file: path.join(SFX, which + '.mp3'), duration: table[which][0] };
 }
+
+const KEYS = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+const DRUMS = { kick_drum: 0.35, snare: 0.25, hihat: 0.1, clap: 0.22, tom: 0.35 };
+/** The keys of a piano, half tones too: sounds: notes('C4', 'B4') and sound('C4'), sound('C#4') in the code. From C3 to C6 (C4: the middle do). */
+export function notes(from = 'C4', to = from) {
+    const number = (k) => { const m = String(k).match(/^([A-G]#?)(\d)$/), n = m ? KEYS.indexOf(m[1]) + Number(m[2]) * 12 : -1; if (n < 36 || n > 72) throw new Error(`notes('${k}'): C3 부터 C6 까지, 'C4' 'C#4' 처럼 씁니다`); return n; };
+    const a = number(from), b = number(to);
+    return Array.from({ length: Math.max(0, b - a) + 1 }, (_, i) => { const k = KEYS[(a + i) % 12], o = Math.floor((a + i) / 12); return { name: k + o, file: path.join(SFX, 'notes', `${k.replace('#', 's')}${o}.mp3`), duration: 1.5 }; });
+}
+/** the ready-made sound of this name ('coin', 'C4', 'snare'), or null: what sound('coin') gets when no object has it */
+export function readySound(name) {
+    if (Object.hasOwn(DRUMS, name)) return drums().find((d) => d.name === name);
+    if (/^[A-G]#?[3-6]$/.test(name)) { try { return notes(name)[0]; } catch { return null; } }
+    return /^\w+$/.test(name) && fs.existsSync(path.join(SFX, name + '.mp3')) ? sfx(name) : null;
+}
+/** the names of all ready-made sounds */
+export const readyNames = () => [...Object.keys(JSON.parse(fs.readFileSync(path.join(SFX, 'list.json'), 'utf8'))), ...notes('C3', 'C6').map((n) => n.name), ...Object.keys(DRUMS)];
+/** Drums: sounds: drums() and sound('kick_drum' 'snare' 'hihat' 'clap' 'tom') */
+export const drums = () => Object.entries(DRUMS).map(([name, duration]) => ({ name, file: path.join(SFX, 'notes', name + '.mp3'), duration }));
 
 /* ------------------------------------------------------------ tile maps --- */
 

@@ -1,0 +1,40 @@
+// A work full of faults that no error tells: tools/selftest/hints.mjs looks whether check.mjs names them all.
+import { sprite, textBox, button, pic } from '../../kit.mjs';
+export default {
+    name: '흠 있는 작품', scenes: ['장면 1', '둘째'],
+    objects: [
+        // a background in front of everything, that no code touches: the build puts it behind
+        sprite('back', { pictures: [pic.rect(480, 270, '#3a2040')] }),
+        textBox('pale', { text: '배경에 묻힌 글', y: 112, fontSize: 18, color: '#262a42' }),
+        sprite('lid', { y: 0, pictures: [pic.rect(200, 40, '#ffb703')] }),
+        textBox('under', { text: '가려진 글', y: 0, fontSize: 18, color: '#ffffff' }),
+        textBox('good', { text: '잘 보이는 글', y: -90, fontSize: 18, color: '#ffffff' }),
+        // two plates with one text far up on each: a box of several lines with only one, and a text that is not in the middle
+        textBox('upper', { text: '한 줄뿐인 글', x: -140, y: 78, fontSize: 15, color: '#ffffff', lineBreak: true, width: 150, height: 80, plate: 170 }),
+        textBox('high', { text: '위쪽의 글', x: 150, y: 103, fontSize: 15, color: '#ffffff' }),
+        sprite('tall', { x: 150, y: 78, pictures: [pic.panel(130, 90, { color: '#1b1b3a' })] }),
+        textBox('titled', { text: '제목 아래의 글', x: 150, y: -70, fontSize: 15, color: '#ffffff' }),
+        sprite('named', { x: 150, y: -60, pictures: [pic.panel(130, 90, { color: '#1b1b3a', title: '제목' })] }),
+        // (one that code moves stays where it is: 'lost' is hidden behind it)
+        sprite('mover', { pictures: [pic.rect(480, 270, '#20243a')] }),
+        sprite('lost', { pictures: [pic.circle(40, '#e63946')] }),
+        // the second scene: a ball behind half of a text, someone in front of a plate, a question over what is to be read
+        textBox('score', { scene: '둘째', text: '점수와 남은 시간', x: 30, y: 105, fontSize: 16, color: '#ffffff' }),
+        textBox('line', { scene: '둘째', text: '공이 뒤에 걸친 글', x: 90, y: 60, fontSize: 18, color: '#ffffff' }),
+        textBox('foot', { scene: '둘째', text: '아래쪽 설명', y: -92, fontSize: 16, color: '#ffffff' }),
+        textBox('fine', { scene: '둘째', text: '판 위의 글', x: 120, y: 10, fontSize: 16, color: '#ffffff' }),
+        // a plate that would hide its text for good (the build puts it behind), one too short for its text, a button over the edge,
+        // letters that fall (a clone) under the bubble
+        sprite('cover', { scene: '둘째', x: 150, y: -60, pictures: [pic.panel(130, 26, { color: '#1b1b3a' })] }),
+        textBox('found', { scene: '둘째', text: '판이 앞에 온 글', x: 150, y: -59, fontSize: 14, color: '#ffffff' }),
+        textBox('wider', { scene: '둘째', text: '판보다 훨씬 넓은 글입니다', x: 110, y: -125, fontSize: 14, color: '#ffffff', plate: 90 }),
+        button('cutoff', { scene: '둘째', text: '잘린 단추', x: -205, y: -122, width: 110, height: 24, sound: false }),
+        textBox('letter', { scene: '둘째', text: '떨어지는 글', fontSize: 14, color: '#ffffff', visible: false }),
+        sprite('asker', { scene: '둘째', x: -60, y: 45, pictures: [pic.circle(30, '#ffd166')] }),
+        sprite('ball', { scene: '둘째', x: 60, y: 60, pictures: [pic.circle(50, '#e63946')] }),
+        sprite('giant', { scene: '둘째', x: -150, y: -10, pictures: [pic.circle(90, '#2a9d8f')] }),
+        sprite('sign', { scene: '둘째', x: -110, y: -30, pictures: [pic.panel(160, 40, { color: '#1b1b3a' })] }),
+        sprite('plate', { scene: '둘째', x: 120, y: 10, pictures: [pic.panel(140, 34, { color: '#1b1b3a' })] }),
+        sprite('back2', { scene: '둘째', pictures: [pic.scene('pattern', { color: '#22577a' })] }),
+    ],
+};

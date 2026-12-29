@@ -111,6 +111,7 @@ on('start', 'hud', function () {
     }
 });
 on('msg:도착', 'over', function () {
-    write(falls == 0 ? ` 한 번에 도착! 별 ${got}개 ` : ` 도착! 별 ${got}개, 다시 시작 ${falls}번 `);
+    write(falls == 0 ? `한 번에 도착! 별 ${got}개` : `도착! 별 ${got}개, 다시 시작 ${falls}번`);
     show();
 });
+on('msg:도착', 'board', function () { show(); });

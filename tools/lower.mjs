@@ -19,6 +19,25 @@ const CHOICE = new Set(['broadcast', 'broadcastWait', 'scene', 'cloneOf', 'gotoO
 const isLoop = (s) => /^(While|DoWhile|For|ForOf|ForIn)Statement$/.test(s.type);
 export const bodyOf = (s) => (!s ? [] : s.type === 'BlockStatement' ? s.body : [s]);
 
+/** for (;;): a round of it gives the frame up by itself */
+export const forever = (s) => s.type === 'ForStatement' && !s.init && !s.test && !s.update;
+const isNext = (s) => s?.type === 'ExpressionStatement' && s.expression.type === 'CallExpression' && s.expression.callee.name === 'nextFrame';
+/**
+ * The body of a for (;;) without the nextFrame() at the end of a round (or right before a continue): with it a round would
+ * take two frames, and nobody means that. told: the calls that were left out
+ */
+export function withoutLastFrame(list, told = [], tail = true) {
+    const out = [], inside = (b, t) => ({ type: 'BlockStatement', body: withoutLastFrame(bodyOf(b), told, t), loc: b.loc });
+    list.forEach((s, i) => {
+        const t = tail && i === list.length - 1;
+        if (isNext(s) && (t || list[i + 1]?.type === 'ContinueStatement')) told.push(s);
+        else if (s.type === 'IfStatement') out.push({ ...s, consequent: inside(s.consequent, t), alternate: s.alternate ? inside(s.alternate, t) : null });
+        else if (s.type === 'BlockStatement') out.push(inside(s, t));
+        else out.push(s);
+    });
+    return out;
+}
+
 /** every node below (and with) n, functions inside included */
 export function visit(n, fn, parent = null) {
     if (!n || typeof n !== 'object') return;
@@ -100,6 +119,8 @@ export function cloneValues(ast, fail) {
     }
 
     // who gives them
+    let leaves = null;              // (a scene that is left takes its clones along: one function empties what waits for them)
+    const EMPTY = calls.has('넘길값_비우기') ? '넘길값_비우기_' : '넘길값_비우기';
     for (const st of ast.body) {
         const own = isOn(st) ? idsOf(st) : st.type === 'FunctionDeclaration' ? [...runBy.get(st.id.name)] : [];
         visit(st, (n) => {
@@ -109,7 +130,7 @@ export function cloneValues(ast, fail) {
             const loc = n.loc;
             const become = (list) => { delete n.expression; Object.assign(n, block(list, loc)); return false; };
             if (name === 'deleteAllClones' && own.some((id) => takes.has(id))) return become([...own.flatMap((id) => takes.get(id)?.lists ?? []).map((l) => empty(l, loc)), command(c, loc)]);
-            if (/^(scene|nextScene|prevScene)$/.test(name) && takes.size) return become([...[...takes.values()].flatMap((t) => t.lists).map((l) => empty(l, loc)), command(c, loc)]);
+            if (/^(scene|nextScene|prevScene)$/.test(name) && takes.size) { leaves ??= loc; return become([command(call(EMPTY, [], loc), loc), command(c, loc)]); }
             if (name !== 'cloneOf' && name !== 'cloneSelf') return undefined;
             const given = c.arguments.slice(name === 'cloneOf' ? 1 : 0);
             const first = c.arguments[0];
@@ -132,8 +153,123 @@ export function cloneValues(ast, fail) {
     }
     const lists = [...takes.values()].flatMap((t) => t.lists);
     const loc = ast.body[0]?.loc;
+    if (leaves) ast.body.push(at({ type: 'FunctionDeclaration', id: ident(EMPTY, leaves), params: [], body: block(lists.map((l) => empty(l, leaves)), leaves) }, leaves));
     ast.body.unshift(...lists.map((l) => letTo(l, at({ type: 'ArrayExpression', elements: [] }, loc), loc)));
     return lists;
+}
+
+/** node n becomes another one, at the same place of the program */
+function become(n, to) {
+    const { loc } = n;
+    for (const k of Object.keys(n)) delete n[k];
+    Object.assign(n, structuredClone(to), { loc });
+}
+
+/**
+ * Items that are written out: for (const k of ['z', 'x']) { if (key(k)) ... }: the body once for every item, with the item in the place
+ * of the name. So it can be a key, an object or a scene, which a block wants written in it. Round on(...) too, where the
+ * loop may also count (for (let i = 1; i <= 5; i++)) or go over a list whose items are known, and where names can be put together: `b${i}`.
+ * ast: a parsed program. consts: names that stand for a value; values: the constants and lists of work.mjs
+ */
+export function writeOut(ast, { fail, consts = new Set(), values = {} }) {
+    const fixed = (n) => n && (n.type === 'Literal' || (n.type === 'UnaryExpression' && n.argument.type === 'Literal') || (n.type === 'Identifier' && consts.has(n.name)));
+    const swap = (body, put) => visit(body, (m, parent) => {
+        if (m.type !== 'Identifier' || !put.has(m.name) || (parent?.type === 'MemberExpression' && parent.property === m && !parent.computed) || (parent?.type === 'CallExpression' && parent.callee === m)) return;
+        become(m, put.get(m.name));
+    });
+    // 'abc': its letters
+    const letters = (n) => (n?.type === 'Literal' && typeof n.value === 'string' ? [...n.value].map((c) => lit(c, n.loc)) : null);
+    const itemsOf = (n) => {
+        if (n.type !== 'ArrayExpression') return letters(n);
+        const out = n.elements.map((e) => (e?.type === 'SpreadElement' ? letters(e.argument) : [e]));
+        return out.every(Boolean) ? out.flat() : null;
+    };
+    const copiesOf = (n, left, items) => {
+        const into = left.type === 'ArrayPattern' ? left.elements : [left];
+        if (items.length > 120) { fail(n, `이 반복은 항목마다 펼쳐 쓰입니다: 항목 ${items.length}개는 너무 많습니다 (120개까지). 리스트에 담고 for (const v of L) 로 씁니다`); return []; }
+        const e = leaves({ type: 'BlockStatement', body: bodyOf(n.body) });
+        if (e.cont || e.brk) fail(n, '적어 놓은 항목을 도는 반복은 항목마다 펼쳐 쓰이므로 그 안에서 break 와 continue 를 쓸 수 없습니다: if 로 감쌉니다');
+        return items.map((item) => {
+            const given = left.type === 'ArrayPattern' ? item?.elements ?? [] : [item];
+            const body = structuredClone(bodyOf(n.body)), first = [], put = new Map();
+            into.forEach((id, i) => {
+                if (id?.type !== 'Identifier') return;
+                if (fixed(given[i])) put.set(id.name, given[i]); else first.push(letTo(id.name, given[i] ?? lit(0, n.loc), n.loc));
+            });
+            swap(body, put);
+            return Object.assign(block([...first, ...body], n.loc), { written: true });
+        });
+    };
+    const leftOf = (n) => (n.type === 'VariableDeclaration' ? n.declarations[0].id : n);
+
+    // ---- the outermost place: what is known there, and its loops, which run while building
+    const known = new Map(Object.entries(values));
+    const told = (n) => {
+        switch (n?.type) {
+            case 'Literal': return n.value;
+            case 'Identifier': { const v = known.get(n.name); return typeof v === 'object' ? undefined : v; }
+            case 'UnaryExpression': { const v = told(n.argument); return n.operator === '-' && typeof v === 'number' ? -v : undefined; }
+            case 'TemplateLiteral': { const parts = n.expressions.map(told); return parts.includes(undefined) ? undefined : n.quasis.map((q, i) => q.value.cooked + (i < parts.length ? parts[i] : '')).join(''); }
+            case 'BinaryExpression': {
+                const a = told(n.left), b = told(n.right);
+                if (a === undefined || b === undefined) return undefined;
+                switch (n.operator) { case '+': return a + b; case '-': return a - b; case '*': return a * b; case '/': return a / b; case '%': return a % b; }
+            }
+        }
+        return undefined;
+    };
+    for (const st of ast.body) if (st.type === 'VariableDeclaration') for (const d of st.declarations) {
+        if (d.id.type !== 'Identifier' || !d.init || Object.hasOwn(values, d.id.name)) continue;      // (a list of data is declared empty)
+        const v = d.init.type === 'ArrayExpression' ? itemsOf(d.init)?.map(told) : st.kind === 'const' ? told(d.init) : undefined;
+        if (v !== undefined && !(Array.isArray(v) && v.includes(undefined))) known.set(d.id.name, v);
+    }
+    // for (let i = 1; i <= 5; i++): 1 2 3 4 5
+    const counted = (n) => {
+        const d = n.init?.type === 'VariableDeclaration' && n.init.declarations.length === 1 ? n.init.declarations[0] : null, t = n.test, u = n.update, name = d?.id.name;
+        if (!d || t?.type !== 'BinaryExpression' || t.left.name !== name || (u?.argument ?? u?.left)?.name !== name) return null;
+        const to = told(t.right), step = u.type === 'UpdateExpression' ? (u.operator === '++' ? 1 : -1) : u.operator === '+=' ? told(u.right) : u.operator === '-=' ? -told(u.right) : NaN;
+        const on = { '<': (i) => i < to, '<=': (i) => i <= to, '>': (i) => i > to, '>=': (i) => i >= to, '!=': (i) => i !== to, '!==': (i) => i !== to }[t.operator], out = [];
+        if (!on || !step || ![told(d.init), to, step].every(Number.isFinite)) return null;
+        for (let i = told(d.init); on(i) && out.length < 121; i += step) out.push(lit(i, n.loc));
+        return out;
+    };
+    const outer = (st) => {
+        if (st.type === 'BlockStatement' && st.written) {
+            // (const id = `b${i}`: its value in the place of the name)
+            for (let i = 0; i < st.body.length; i++) {
+                const d = st.body[i];
+                if (d.type !== 'VariableDeclaration' || d.kind !== 'const' || !d.declarations.every((x) => x.id.type === 'Identifier' && told(x.init) !== undefined)) continue;
+                swap(st.body.slice(i + 1), new Map(d.declarations.map((x) => [x.id.name, lit(told(x.init), d.loc)])));
+                st.body.splice(i--, 1);
+            }
+            return st.body.flatMap(outer);
+        }
+        const list = st.type === 'ForOfStatement' && st.right.type === 'Identifier' ? known.get(st.right.name) : null;
+        const items = st.type === 'ForStatement' ? counted(st) : st.type !== 'ForOfStatement' ? null : Array.isArray(list) ? list.map((v) => lit(v, st.loc)) : itemsOf(st.right);
+        return items ? copiesOf(st, leftOf(st.type === 'ForStatement' ? st.init : st.left), items).flatMap(outer) : [st];
+    };
+    ast.body = ast.body.flatMap(outer);
+    for (const st of ast.body) {
+        const c = st.type === 'ExpressionStatement' && st.expression.type === 'CallExpression' && st.expression.callee.name === 'on' ? st.expression : null;
+        for (const a of c?.arguments.slice(0, 2) ?? []) {
+            if (a.type === 'Identifier' && Array.isArray(known.get(a.name))) become(a, { type: 'ArrayExpression', elements: known.get(a.name).map((v) => lit(v, a.loc)) });
+            for (const e of a.type === 'ArrayExpression' ? a.elements : [a]) if (e && e.type !== 'Literal' && told(e) !== undefined) become(e, lit(told(e)));
+        }
+    }
+
+    // ---- inside functions
+    visit(ast, (n) => {
+        const items = n.type === 'ForOfStatement' ? itemsOf(n.right) : null;
+        if (items) become(n, Object.assign(block(copiesOf(n, leftOf(n.left), items), n.loc), { written: true }));
+        return undefined;       // (a loop like this inside it is written out next)
+    });
+    // `b${3}` is 'b3'
+    (function join(n) {
+        if (!n || typeof n !== 'object') return;
+        for (const k in n) if (k !== 'loc' && n[k] && typeof n[k] === 'object') join(n[k]);
+        const parts = n.type === 'TemplateLiteral' ? n.expressions : n.type === 'BinaryExpression' && n.operator === '+' && [n.left, n.right].some((x) => typeof x.value === 'string') ? [n.left, n.right] : null;
+        if (parts?.every((x) => x.type === 'Literal' && /^(string|number)$/.test(typeof x.value))) { const value = told(n); become(n, { type: 'Literal', value, raw: JSON.stringify(value) }); }
+    })(ast.body);
 }
 
 /**
@@ -303,7 +439,7 @@ export function lower(ast, { fail, lists = new Set(), consts = new Set() }) {
                     fail(s, 'for ... in 은 없습니다. for (let i = 1; i <= L.length; i++) 로 씁니다');
                     break;
                 case 'WhileStatement': case 'DoWhileStatement': case 'ForStatement': case 'ForOfStatement': {
-                    let body = seq(bodyOf(s.body), { ...cx, loop: true, skip: null, flagged: false });
+                    let body = seq(forever(s) ? withoutLastFrame(bodyOf(s.body)) : bodyOf(s.body), { ...cx, loop: true, skip: null, flagged: false });
                     let loop = s;
                     if (s.type === 'DoWhileStatement') {
                         body.push(iff(at({ type: 'UnaryExpression', operator: '!', prefix: true, argument: s.test }, loc), [breakAt(loc)], null, loc));

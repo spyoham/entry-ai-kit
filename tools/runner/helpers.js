@@ -108,8 +108,8 @@ function hex2rgbSlow(text) {
 
 export function makeHelpers({ exact = true, random = Math.random, X = EXACT, today = () => new Date(), strict = true } = {}) {
     // (kit) strict: a list block that misses the list stops the work, as it does in Entry itself
-    const miss = (message) => { if (strict) throw new Error(message); };
-    const lmiss = () => { miss('can not insert value to array'); return 0; };
+    const miss = (message, list, index, does) => { if (strict) throw Object.assign(new Error(message), { list, index, does }); };
+    const lmiss = (L, i) => { miss('can not insert value to array', L, i, '를 읽음'); return 0; };
     const num = exact
         ? (v) => (typeof v === 'number' ? v || 0 : parseFloat(v) || 0)
         : (v) => (typeof v === 'number' ? v : parseFloat(v) || 0);
@@ -168,22 +168,22 @@ export function makeHelpers({ exact = true, random = Math.random, X = EXACT, tod
     };
     const lget = (L, i) => {
         const v = L[realIndex(L, i) - 1];
-        return v === undefined ? lmiss() : v;
+        return v === undefined ? lmiss(L, i) : v;
     };
     const lset = (L, i, v) => {
         const k = realIndex(L, i);
         if ((k | 0) === k && k > 0 && k <= L.length) L[k - 1] = v;
-        else miss('can not insert value to array');
+        else miss('can not insert value to array', L, i, '를 바꿈');
     };
     const lins = (L, i, v) => {
         const k = realIndex(L, i);
-        if (k !== k || k == 0 || k > L.length + 1) return miss('can not insert value to array');
+        if (k !== k || k == 0 || k > L.length + 1) return miss('can not insert value to array', L, i, '에 넣음');
         if (k === L.length + 1) L.push(v);
         else L.splice(k - 1, 0, v);
     };
     const lrem = (L, i) => {
         const k = realIndex(L, i);
-        if (k !== k || k > L.length) return miss('can not remove value from array');
+        if (k !== k || k > L.length) return miss('can not remove value from array', L, i, '를 지움');
         if (k === L.length) L.pop();
         else L.splice(k - 1, 1);
     };
@@ -246,11 +246,11 @@ export function makeHelpers({ exact = true, random = Math.random, X = EXACT, tod
         reverse: (s) => s.split('').reverse().join(''),
         charAt: (s, i) => {
             const ch = s[i - 1];
-            if (ch === undefined) miss('charAt: 글자 범위 밖');
+            if (ch === undefined) miss(`charAt: 글자 범위 밖 ("${s.length > 20 ? s.slice(0, 20) + '…' : s}"의 ${i}번째)`);
             return ch === undefined ? '' : ch;
         },
         substring: (s, a, b) => {
-            if (!(a >= 1 && a <= s.length && b >= 1 && b <= s.length)) miss('substr: 글자 범위 밖');
+            if (!(a >= 1 && a <= s.length && b >= 1 && b <= s.length)) miss(`substr: 글자 범위 밖 ("${s.length > 20 ? s.slice(0, 20) + '…' : s}"의 ${a}~${b}번째)`);
             return s.substring(Math.min(a, b) - 1, Math.max(a, b));
         },
         changeCase: (s, how) => (how === 'toUpperCase' ? s.toUpperCase() : s.toLowerCase()),

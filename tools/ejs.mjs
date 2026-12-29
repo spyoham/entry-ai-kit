@@ -3,7 +3,8 @@
 // The language is described in docs/01-언어.md and docs/02-내장-함수.md.
 import * as acorn from 'acorn';
 import { expandPagedSource, rewritePaged } from './paged.mjs';
-import { lower, cloneValues, visit, bodyOf } from './lower.mjs';
+import { lower, cloneValues, visit, bodyOf, writeOut } from './lower.mjs';
+import { openNames } from './names.mjs';
 import { BUILTINS, WAITS, TEXTS, keyCode, hintFor } from './builtins.mjs';
 
 const ALPHA = 'abcdefghijklmnopqrstuvwxyz0123456789';
@@ -25,7 +26,7 @@ export const MATH_PARTS = { pow: 'pow', atan2: 'atan2d', hypot: 'hypot', sign: '
 //   speed         frames a second of the work: Entry's wait block waits 60 / speed times too long, waitSec makes up for it
 //   tessvm        true: shape the blocks for the tessvm runner (numbers made by `- 0`, x + 3 as x - (-3))
 //   fastPlus, constPool, skipZeroInit, funcWeights: see docs/06-최적화.md
-export function compileProgram(sources, { consts: extConsts = {}, funcWeights = {}, tessvm = false, fastPlus = false, constPool = false, plainNumbers = !tessvm, skipZeroInit = false, objects = null, scenes = {}, info = {}, nameArgs = {}, comments = true, nameOf = (id) => id, speed = 60 } = {}) {
+export function compileProgram(sources, { consts: extConsts = {}, funcWeights = {}, tessvm = false, fastPlus = false, constPool = false, plainNumbers = !tessvm, skipZeroInit = false, objects = null, scenes = {}, info = {}, nameArgs = {}, comments = true, nameOf = (id) => id, speed = 60, blankLists = [], data = {} } = {}) {
     const errors = [];
     const warnings = [];
     const lineOf = (node) => node?.loc?.start?.line ?? 0;
@@ -46,6 +47,38 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
     const { src, paged } = expandPagedSource(sources.join('\n'));
     const found = [];
     const ast = rewritePaged(acorn.parse(src, { ecmaVersion: 2022, sourceType: 'script', locations: true, onComment: found }), paged);
+    // function f(a, b = 1): what a call leaves out is filled in
+    const defaults = new Map();
+    for (const st of ast.body) if (st.type === 'FunctionDeclaration' && st.params.some((p) => p.type === 'AssignmentPattern')) {
+        defaults.set(st.id.name, st.params.map((p) => (p.type === 'AssignmentPattern' ? p.right : null)));
+        st.params = st.params.map((p) => (p.type === 'AssignmentPattern' ? p.left : p));
+    }
+    if (defaults.size) visit(ast, (n) => {
+        if (n.type !== 'CallExpression' || !defaults.has(n.callee.name)) return;
+        const rest = defaults.get(n.callee.name).slice(n.arguments.length);
+        if (rest.length && rest.every(Boolean)) n.arguments.push(...rest.map((d) => { const c = structuredClone(d); visit(c, (x) => { x.loc = n.loc; }); return c; }));
+    });
+    const constNames = new Set([...Object.keys(extConsts), ...ast.body.flatMap((st) => (st.type === 'VariableDeclaration' && st.kind === 'const' ? st.declarations.map((d) => d.id.name) : []))]);
+    writeOut(ast, { fail: (node, message) => note(lineOf(node), message), consts: constNames, values: { ...data, ...extConsts } });
+    openNames(ast, { consts: constNames, objects: objects ?? [], scenes: Object.keys(scenes), data });
+    // face(v): with the way of turning 'left - right' (build.mjs sets it) a direction of 270 shows the picture mirrored
+    visit(ast, (n) => {
+        const c = n.type === 'ExpressionStatement' && n.expression.type === 'CallExpression' && n.expression.callee.name === 'face' && !ast.body.some((s) => s.type === 'FunctionDeclaration' && s.id.name === 'face') ? n.expression : null;
+        if (!c || !c.arguments[0]) return;
+        const { loc } = n, lit = (value) => ({ type: 'Literal', value, raw: String(value), loc }), is = (operator, a) => ({ type: 'BinaryExpression', operator, left: a, right: lit(0), loc });
+        const v = c.arguments[0], turn = (d) => ({ type: 'ExpressionStatement', loc, expression: { type: 'CallExpression', callee: { type: 'Identifier', name: 'setDirection', loc }, arguments: [lit(d)], loc } });
+        const when = (test, d, other = null) => ({ type: 'IfStatement', test, consequent: { type: 'BlockStatement', body: [turn(d)], loc }, alternate: other, loc });
+        delete n.expression;
+        Object.assign(n, when(is('<', v), 270, when(is('>', structuredClone(v)), 90)));
+    });
+    // on('start', ['a', 'b'], ...) with cloneSelf(values) in it: one for each object, so that each gives its own clones their values
+    ast.body = ast.body.flatMap((st) => {
+        const call = st.type === 'ExpressionStatement' && st.expression.type === 'CallExpression' && st.expression.callee.name === 'on' ? st.expression : null, ids = call?.arguments[1];
+        if (ids?.type !== 'ArrayExpression' || ids.elements.length < 2) return [st];
+        let gives = false;
+        visit(call.arguments[2], (n) => { if (n.type === 'CallExpression' && n.callee.name === 'cloneSelf' && n.arguments.length) gives = true; });
+        return gives ? ids.elements.map((id) => { const one = structuredClone(st); one.expression.arguments[1] = id; return one; }) : [st];
+    });
     const notes = comments ? commentLines(found, src) : new Map();
     const passed = cloneValues(ast, (node, message) => note(lineOf(node), message));
 
@@ -65,6 +98,7 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
             case 'Literal': return node.value;
             case 'Identifier': if (Object.hasOwn(consts, node.name)) return consts[node.name]; err(node, 'not a constant: ' + node.name);
             case 'MemberExpression': if (node.object.name === 'Math' && typeof Math[node.property.name] === 'number') return Math[node.property.name]; break;
+            case 'TemplateLiteral': return node.quasis.map((q, i) => q.value.cooked + (node.expressions[i] ? evalConst(node.expressions[i]) : '')).join('');
             case 'UnaryExpression': { const v = evalConst(node.argument); if (node.operator === '-') return -v; if (node.operator === '+') return +v; if (node.operator === '!') return !v; break; }
             case 'BinaryExpression': {
                 const a = evalConst(node.left), b = evalConst(node.right);
@@ -80,6 +114,10 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
     };
     const isConstExpr = (node) => { try { evalConst(node); return true; } catch { return false; } };
 
+    // Entry starts a variable whose value is '' with 0: the foremost object of the first scene, whose scripts run
+    // before all others, puts the empty text in
+    const empty = [];
+    const first = (objects ?? []).find((id) => info[id]?.first ?? true) ?? null;
     const reserved = (node, name) => { if (Object.hasOwn(BUILTINS, name)) err(node, `'${name}' is the name of a built-in function: choose another name`); };
     for (const st of ast.body) guard(st, () => {
         if (st.type !== 'VariableDeclaration') return;
@@ -87,7 +125,11 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
             if (d.id.type !== 'Identifier') err(d, 'one name for each variable (no { } or [ ] on the left)');
             const name = d.id.name;
             if (Object.hasOwn(consts, name) || globals.has(name) || lists.has(name)) err(d, `'${name}' is declared twice`);
-            if (d.init && d.init.type === 'ArrayExpression') { lists.set(name, { id: newId(), init: d.init.elements.map(evalConst) }); return; }
+            if (d.init && d.init.type === 'ArrayExpression') {
+                if (d.init.elements.some((e) => e?.type === 'ArrayExpression')) err(d, `리스트에는 수와 글만 들어갑니다 (리스트 안의 리스트 없음). 짝은 두 리스트로 나누거나 (const DX = [1, 0], DY = [0, 1]; … DX[k], DY[k], 첫 항목이 1번), 적어 놓고 돕니다: for (const [dx, dy] of [[1, 0], [0, 1]]) { … }. 표는 한 줄로: ${name}[(줄 - 1) * 너비 + 칸]`);
+                lists.set(name, { id: newId(), init: d.init.elements.map(evalConst) });
+                return;
+            }
             const constant = (init) => { try { return evalConst(init); } catch (e) { e.message = `the first value of a global has to be a constant (${e.message}); set it in on('start', ...)`; throw e; } };
             if (st.kind === 'const') { consts[name] = 0; consts[name] = constant(d.init); return; }
             // `let obj$name` is a variable of object `obj` alone: every
@@ -95,7 +137,7 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
             const object = name.includes('$') && !name.startsWith('$') ? name.slice(0, name.indexOf('$')) : null;
             globals.set(name, { id: newId(), init: 0, object });
             if (object) objectId(d, object);
-            if (d.init) { const v = constant(d.init); globals.get(name).init = typeof v === 'boolean' ? Number(v) : v; if (v === '') warn(d, `${name} = '': Entry starts it with 0, not an empty text; set it in on('start', ...)`); }
+            if (d.init) { const v = constant(d.init); globals.get(name).init = typeof v === 'boolean' ? Number(v) : v; if (v === '') { if (first && !object) empty.push([name, d]); else warn(d, `${name} = '': Entry starts it with 0, not an empty text; set it in on('start', ...)`); } }
         });
     });
     lower(ast, { fail: (node, message) => note(lineOf(node), message), lists: new Set(lists.keys()), consts: new Set(Object.keys(consts)) });
@@ -113,10 +155,21 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
         } else if (st.type === 'ExpressionStatement' && st.expression.type === 'CallExpression' && st.expression.callee.name === 'on') {
             const [ev, obj, fn] = st.expression.arguments;
             const ids = obj && obj.type === 'ArrayExpression' ? obj.elements : [obj];
-            if (!ev || !fn || ev.type !== 'Literal' || !ids.every((o) => o && o.type === 'Literal') || !/Function/.test(fn.type) || fn.body.type !== 'BlockStatement') err(st, "on('event', 'object', function () { ... })");
-            for (const o of ids) guard(st, () => { objectId(st, o.value); handlers.push({ event: String(ev.value), object: o.value, body: fn.body.body, node: st }); });
+            const evs = ev && ev.type === 'ArrayExpression' ? ev.elements : [ev];
+            if (obj && /Function/.test(obj.type) && !fn) err(st, `on('${ev.value ?? '…'}', …): 어느 오브젝트의 코드인지 둘째에 적습니다: on('${ev.value ?? 'start'}', '오브젝트 id', function () { … }). 장면이 바뀌면 그 장면에 있던 오브젝트의 코드는 모두 멈추므로, 어느 장면에서나 돌아야 하면 장면마다 하나씩 적습니다: on('scene', ['bg1', 'bg2'], function () { … })`);
+            if (!ev || !fn || !evs.every((e) => e && e.type === 'Literal') || !ids.every((o) => o && o.type === 'Literal') || !/Function/.test(fn.type) || fn.body.type !== 'BlockStatement') err(st, "on('event', 'object', function () { ... })");
+            // (an event that never comes to this object, of several: 'start' for one that is not in the first scene)
+            for (const o of ids) for (const e of evs) guard(st, () => { objectId(st, o.value); if (evs.length > 1 && e.value === 'start' && info[o.value] && !info[o.value].first) return; handlers.push({ event: String(e.value), object: o.value, body: evs.length > 1 ? structuredClone(fn.body.body) : fn.body.body, node: st }); });
         } else if (st.type !== 'EmptyStatement') err(st, 'unsupported top-level statement ' + st.type + ": only const, let, function and on(...) here; code that runs goes into on('start', ...)");
     });
+
+    // The first scene begins when the work starts, and Entry has no event for that: on('scene', ...) of an object of the first
+    // scene runs then too, unless the object has an on('start') of its own
+    // (and only then, when nothing leads back to it)
+    let back1 = false;
+    visit(ast.body, (n) => { if (n.type === 'CallExpression' && (n.callee.name === 'prevScene' || (n.callee.name === 'scene' && !(n.arguments[0] && isConstExpr(n.arguments[0]) && scenes[evalConst(n.arguments[0])] !== Object.values(scenes)[0])))) back1 = true; });
+    for (const h of handlers.filter((k) => k.event === 'scene' && info[k.object]?.first && !handlers.some((s) => s.event === 'start' && s.object === k.object))) handlers.splice(handlers.indexOf(h), back1 ? 0 : 1, { ...h, event: 'start', body: structuredClone(h.body) });
+    if (empty.length) handlers.unshift({ event: 'start', object: first, node: empty[0][1], body: empty.map(([name, d]) => ({ type: 'ExpressionStatement', loc: d.loc, expression: { type: 'AssignmentExpression', operator: '=', loc: d.loc, left: { type: 'Identifier', name, loc: d.loc }, right: { type: 'Literal', value: '', loc: d.loc } } })) });
 
     // ---------------- what the functions do ----------------
     // yields: gives up the frame; risky: may stop the work or change something when it is evaluated
@@ -143,6 +196,63 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
     for (const n of calledIn(ast.body)) if (n.callee.name === 'cloneOf' && n.arguments[0]?.type === 'Literal') cloned.add(n.arguments[0].value);
     const selfIn = (body) => calledIn(body).some((n) => n.callee.name === 'cloneSelf');
     for (const h of handlers) if (selfIn(h.body) || calledIn(h.body).some((n) => funcs.has(n.callee.name) && selfIn(funcs.get(n.callee.name).node.body))) cloned.add(h.object);
+
+    const OPS = { '+': 'PLUS', '-': 'MINUS', '*': 'MULTI', '/': 'DIVIDE' };
+    const CMP = { '==': 'EQUAL', '===': 'EQUAL', '!=': 'NOT_EQUAL', '!==': 'NOT_EQUAL', '<': 'LESS', '<=': 'LESS_OR_EQUAL', '>': 'GREATER', '>=': 'GREATER_OR_EQUAL' };
+
+    // ---------------- texts that may be empty ----------------
+    // Entry reads a variable of a function as `value || 0`: an empty text in it comes back as 0. The variables that may
+    // hold one are kept outside the function instead (hidden, one for the whole work).
+    // blank: names of globals and lists, 'f:name' for the variables and parameters of a function f, 'f@' for what it gives
+    const blank = new Set([...empty.map(([n]) => n), ...blankLists, ...[...lists].filter(([, l]) => l.init.includes('')).map(([n]) => n)]);
+    for (const f of funcs.values()) { f.names = new Set(f.params); visit(f.node.body, (n) => { if (n.type === 'VariableDeclaration') for (const d of n.declarations) f.names.add(d.id.name); }); f.texts = new Map(); }
+    const keyIn = (f, name) => (f?.names.has(name) ? `${f.name}:${name}` : name);
+    function mayBeEmpty(n, f) {
+        const go = (x) => mayBeEmpty(x, f);
+        switch (n?.type) {
+            case 'Literal': return n.value === '';
+            case 'TemplateLiteral': return n.quasis.every((q) => !q.value.cooked) && n.expressions.every(go);
+            case 'Identifier': return consts[n.name] === '' || blank.has(keyIn(f, n.name));
+            case 'ConditionalExpression': return go(n.consequent) || go(n.alternate);
+            case 'LogicalExpression': return !(isCond(n.left) && isCond(n.right)) && (go(n.right) || (n.operator === '&&' && go(n.left)));
+            case 'BinaryExpression': return n.operator === '+' && go(n.left) && go(n.right);
+            case 'MemberExpression': return n.computed && blank.has(n.object.name);
+            case 'CallExpression': {
+                const name = n.callee.name;
+                if (n.callee.type === 'MemberExpression') return /^(pop|shift|at)$/.test(n.callee.property.name) && blank.has(n.callee.object.name);
+                if (funcs.has(name)) return blank.has(name + '@');
+                return /^(replace|textOf|answer)$/.test(name) || (/^(upper|lower|reverse|str)$/.test(name) && n.arguments.every(go));
+            }
+        }
+        return false;
+    }
+    for (let size = -1; size !== blank.size;) {
+        size = blank.size;
+        const look = (body, f) => visit(body, (n) => {
+            const put = (key, v) => { if (mayBeEmpty(v, f)) blank.add(key); };
+            if (n.type === 'VariableDeclaration') for (const d of n.declarations) put(keyIn(f, d.id.name), d.init);
+            if (n.type === 'AssignmentExpression' && n.operator === '=') {
+                if (n.left.type === 'Identifier') for (const v of n.right.type === 'ArrayExpression' ? n.right.elements : [n.right]) put(keyIn(f, n.left.name), v);
+                else if (n.left.type === 'MemberExpression') put(n.left.object.name, n.right);
+            }
+            if (n.type === 'CallExpression' && n.callee.type === 'MemberExpression' && lists.has(n.callee.object.name)) for (const v of n.arguments) put(n.callee.object.name, v);
+            if (n.type === 'CallExpression' && funcs.has(n.callee.name)) { const g = funcs.get(n.callee.name); n.arguments.forEach((v, i) => { if (g.params[i]) put(`${g.name}:${g.params[i]}`, v); }); }
+            if (n.type === 'ReturnStatement' && f) put(f.name + '@', n.argument);
+        });
+        for (const f of funcs.values()) look(f.node.body, f);
+        for (const h of handlers) look(h.body, null);
+    }
+    // a function that calls itself, or that waits and runs for several at once, would mix them up
+    for (const f of funcs.values()) {
+        const held = [...f.names].filter((n) => blank.has(`${f.name}:${n}`) && !f.params.includes(n));
+        if (!held.length) continue;
+        const reach = new Set(), go = (body) => { for (const c of calledIn(body)) if (funcs.has(c.callee.name) && !reach.has(c.callee.name)) { reach.add(c.callee.name); go(funcs.get(c.callee.name).node.body); } };
+        go(f.node.body);
+        if (reach.has(f.name)) warn(f.node, `function ${f.name} calls itself and keeps a text that may be empty in ${held.join(', ')}: Entry has no such variable, all calls share one. Give the text on as a parameter`);
+        if (!f.yields) continue;
+        const users = handlers.filter((h) => { reach.clear(); go(h.body); return reach.has(f.name); });
+        if (users.length > 1 || users.some((h) => cloned.has(h.object))) warn(f.node, `function ${f.name} waits and keeps a text that may be empty in ${held.join(', ')}: when it runs for several at the same time they share it. Use a variable of the object (${users[0].object}$${held[0]})`);
+    }
 
     // ---------------- block builders ----------------
     const blockLines = {};
@@ -201,6 +311,7 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
     function localRef(scope, name) {
         if (scope.fn) {
             const f = scope.fn;
+            if (f.texts.has(name)) return { kind: 'global', id: f.texts.get(name) };
             if (f.locals.has(name)) return { kind: 'local', id: f.locals.get(name) };
             const pi = f.params.indexOf(name);
             if (pi >= 0) return { kind: 'param', id: f.paramIds[pi] };
@@ -213,6 +324,13 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
     function declareLocal(scope, name, node) {
         if (scope.fn) {
             if (scope.fn.params.includes(name) && !(scope.shadow && scope.shadow.has(name))) err(node, 'local shadows param ' + name);
+            if (blank.has(`${scope.fn.name}:${name}`)) {
+                if (scope.fn.texts.has(name)) return;
+                const g = { id: newId(), init: 0, hidden: true, object: null, shown: name.startsWith('$t') ? `임시글${Number(name.slice(2)) + 1}` : name, at: scope.fn.name };
+                globals.set(`${scope.fn.name}$${name}`, g);
+                scope.fn.texts.set(name, g.id);
+                return;
+            }
             // the function's id and the local's number in it (Entry finds the function by the part
             // before the _; four random letters each made the work 0.1 MB larger)
             if (!scope.fn.locals.has(name)) scope.fn.locals.set(name, `${scope.fn.id}_${scope.fn.locals.size.toString(36)}`);
@@ -221,13 +339,14 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
                 // the values a statement needs on its way are not kept over a frame: one set for all
                 const temp = name.startsWith('$t');
                 const gname = temp ? name : `${scope.handlerKey}$${name}`;
-                if (!globals.has(gname)) globals.set(gname, { id: newId(), init: 0, hidden: true, object: temp ? null : scope.own, shown: temp ? `임시${Number(name.slice(2)) + 1}` : name, at: scope.object });
+                if (!globals.has(gname)) globals.set(gname, { id: newId(), init: 0, hidden: true, object: temp ? null : scope.own, shown: temp ? `임시${Number(name.slice(2)) + 1}` : name, at: scope.object, line: node ? lineOf(node) : 0 });
                 scope.hlocals.set(name, globals.get(gname).id);
             }
         }
     }
-    function newTemp(scope) {
-        const name = `$t${tempCounter++}`;    // (counted anew for every statement)
+    function newTemp(scope, text = false) {
+        const name = `$t${tempCounter++}${text && scope.fn ? 0 : ''}`;    // (counted anew for every statement)
+        if (text && scope.fn) blank.add(`${scope.fn.name}:${name}`);
         declareLocal(scope, name, null);
         return name;
     }
@@ -244,8 +363,6 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
         if (ref.kind === 'param') return B(`stringParam_${ref.id}`, []);
         return B('get_variable', [ref.id, null]);
     }
-    const OPS = { '+': 'PLUS', '-': 'MINUS', '*': 'MULTI', '/': 'DIVIDE' };
-    const CMP = { '==': 'EQUAL', '===': 'EQUAL', '!=': 'NOT_EQUAL', '!==': 'NOT_EQUAL', '<': 'LESS', '<=': 'LESS_OR_EQUAL', '>': 'GREATER', '>=': 'GREATER_OR_EQUAL' };
     const MATH1 = { floor: 'floor', ceil: 'ceil', round: 'round', abs: 'abs', sqrt: 'root', log: 'ln' };
     const TRIG = { sind: 'sin', cosd: 'cos', tand: 'tan', atand: 'atan_radian', asind: 'asin_radian', acosd: 'acos_radian' };
 
@@ -314,7 +431,7 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
             case 'CallExpression': return callExpr(node, scope, pre, true);
             case 'ConditionalExpression': {
                 // hoisted: t = b; if (c) t = a
-                const t = newTemp(scope); const r = localRef(scope, t);
+                const t = newTemp(scope, mayBeEmpty(node, scope.fn)); const r = localRef(scope, t);
                 pre.push(B('if_else', [cond(node.test, scope, pre), null, null], [
                     withPre(scope, (p2) => setRef(r, value(node.consequent, scope, p2))),
                     withPre(scope, (p2) => setRef(r, value(node.alternate, scope, p2))),
@@ -358,11 +475,12 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
         if (!node) err(null, 'something is missing here');
         if (node.type === 'Literal' && typeof node.value === 'boolean') return num(node.value ? 1 : 0);
         if (!isCond(node)) return expr(node, scope, pre);
-        const t = newTemp(scope); const r = localRef(scope, t);
+        const t = newTemp(scope, node.type === 'LogicalExpression' && (mayBeEmpty(node.left, scope.fn) || mayBeEmpty(node.right, scope.fn))); const r = localRef(scope, t);
         if (node.type === 'LogicalExpression' && !(isCond(node.left) && isCond(node.right))) {
             // a || b is the value of a or of b
             pre.push(setRef(r, value(node.left, scope, pre)));
-            pre.push(B('_if', [B('boolean_basic_operator', [getRef(r), node.operator === '&&' ? 'NOT_EQUAL' : 'EQUAL', num(0)]), null], [withPre(scope, (p2) => setRef(r, value(node.right, scope, p2)))]));
+            const full = isFull(() => getRef(r), mayBeEmpty(node.left, scope.fn));
+            pre.push(B('_if', [node.operator === '&&' ? full : B('boolean_not', [null, full, null]), null], [withPre(scope, (p2) => setRef(r, value(node.right, scope, p2)))]));
             return getRef(r);
         }
         pre.push(B('if_else', [cond(node, scope, pre), null, null], [[setRef(r, num(1))], [setRef(r, num(0))]]));
@@ -373,8 +491,14 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
         if (isCond(node)) return node.type === 'Literal' ? B(node.value ? 'True' : 'False', []) : expr(node, scope, pre);
         if (isConstExpr(node)) return B(evalConst(node) ? 'True' : 'False', []);
         if (isText(node)) return B('boolean_basic_operator', [B('length_of_string', [null, value(node, scope, pre), null]), 'GREATER', num(0)]);
+        if (mayBeEmpty(node, scope.fn)) { const v = value(node, scope, pre); return isFull(() => cloneBlocks([v])[0], true); }
         return B('boolean_basic_operator', [value(node, scope, pre), 'NOT_EQUAL', num(0)]);
     }
+    /** not 0 and (when it may be a text) not empty. Entry: '' and a number block's 0 are not equal */
+    const isFull = (get, text) => {
+        const some = B('boolean_basic_operator', [get(), 'NOT_EQUAL', num(0)]);
+        return text ? B('boolean_and_or', [some, 'AND', B('boolean_basic_operator', [B('length_of_string', [null, get(), null]), 'GREATER', num(0)])]) : some;
+    };
     /** Could evaluating it stop the work (a list or a letter out of range) or do something? */
     function risky(node) {
         let hit = false;
@@ -398,8 +522,38 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
         pre.push(and ? B('_if', [left, null], [look]) : B('if_else', [left, null, null], [[setRef(r, num(1))], look]));
         return B('boolean_basic_operator', [getRef(r), 'EQUAL', num(1)]);
     }
+    // what a list can do -> how many values it takes
+    const LIST_DOES = { push: 1, removeAt: 1, insertAt: 2, includes: 1, indexOf: 1, pop: 0, shift: 0, unshift: 1 };
     /** a plain name or number: may be read twice */
     const simple = (node) => node.type === 'Literal' || node.type === 'Identifier' || isConstExpr(node);
+    /**
+     * Math.min / Math.max (one inside the other, too) of one worked-out value and others that are plain names or numbers:
+     * { core, limits: [[operator, node], ...] } from the inside out, or null. Then one variable is enough: r = core; if (r > 100) r = 100.
+     * target: the variable it is put into, when that is known (best = Math.max(best, score) needs no copy at all).
+     */
+    function bounds(node, target = null) {
+        const m = node.type === 'CallExpression' && node.callee.type === 'MemberExpression' && !node.callee.computed && node.callee.object.name === 'Math' ? node.callee.property.name : '';
+        if ((m !== 'min' && m !== 'max') || !node.arguments.length || node.arguments.some((a) => a.type === 'SpreadElement')) return null;
+        const args = node.arguments, hard = args.filter((a) => !simple(a));
+        if (hard.length > 1) return null;
+        let core = hard[0] ?? args.find((a) => a.type === 'Identifier' && a.name === target) ?? args.find((a) => !isConstExpr(a)) ?? args[0], limits = [];
+        const rest = args.filter((a) => a !== core), inside = hard.length ? bounds(core, target) : null;
+        if (inside) ({ core, limits } = inside);
+        limits = [...limits, ...rest.map((a) => [m === 'min' ? 'GREATER' : 'LESS', a])];
+        // (a function that is called for the core could change a name that is looked at after it)
+        let calls = false;
+        visit(core, (n) => { if (n.type === 'CallExpression' && funcs.has(n.callee.name)) calls = true; });
+        const named = limits.filter(([, a]) => !isConstExpr(a));
+        return named.length && (calls || named.some(([, a]) => a.name === target)) ? null : { core, limits };
+    }
+    /** what puts the value of `right` into r, when bounds() can say it; else null */
+    function boundInto(r, name, right, node, scope) {
+        const b = r && bounds(right, name);
+        if (!b?.limits.length) return null;
+        const pre = [], v = value(b.core, scope, pre);
+        return [...pre, ...(b.core.type === 'Identifier' && b.core.name === name ? [] : [setRef(r, v, node, scope)]), ...b.limits.map((l) => limit(r, l, scope))];
+    }
+    const limit = (r, [op, a], scope) => { const v = () => (isConstExpr(a) ? num(evalConst(a)) : value(a, scope, [])); return B('_if', [B('boolean_basic_operator', [getRef(r), op, v()]), null], [[setRef(r, v())]]); };
     // compile one statement-producing callback with its own pre list, return [..pre, stmt]
     function withPre(scope, f) { const p = []; const s = f(p); return [...p, ...(Array.isArray(s) ? s : [s])]; }
 
@@ -423,6 +577,13 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
                 }
                 if (MATH1[m]) return B('calc_operation', [null, A(0), null, MATH1[m]]);
                 if (m === 'min' || m === 'max') {
+                    const b = bounds(node);
+                    if (b) {
+                        const r = localRef(scope, newTemp(scope));
+                        pre.push(setRef(r, value(b.core, scope, pre)));
+                        for (const l of b.limits) pre.push(limit(r, l, scope));
+                        return getRef(r);
+                    }
                     const t = newTemp(scope); const r = localRef(scope, t);
                     pre.push(setRef(r, A(0)));
                     for (let i = 1; i < args.length; i++) {
@@ -439,9 +600,16 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
             }
             if (lists.has(o)) {
                 const lid = lists.get(o).id;
+                const last = () => B('length_of_list', [null, lid, null]);
+                if (m === 'at' && asValue && args.length === 1 && isConstExpr(args[0]) && evalConst(args[0]) === -1) return B('value_of_index_from_list', [null, lid, null, last(), null]);
+                if ((m === 'pop' || m === 'shift') && asValue && !args.length) {
+                    const r = localRef(scope, newTemp(scope, blank.has(o))), at = () => (m === 'pop' ? last() : num(1));
+                    pre.push(setRef(r, B('value_of_index_from_list', [null, lid, null, at(), null])), B('remove_value_from_list', [at(), lid, null]));
+                    return getRef(r);
+                }
                 const gives = m === 'includes' || m === 'indexOf';
-                if (gives !== asValue) err(node, gives ? `.${m}(...) gives a value: it does nothing as a statement` : `.${m}(...) gives no value: write it as a statement of its own`);
-                const want = { push: 1, removeAt: 1, insertAt: 2, includes: 1, indexOf: 1, pop: 0 }[m];
+                if (gives !== asValue && m in LIST_DOES) err(node, gives ? `.${m}(...) gives a value: it does nothing as a statement` : `.${m}(...) gives no value: write it as a statement of its own`);
+                const want = LIST_DOES[m];
                 if (want !== undefined && want !== args.length && m !== 'push') err(node, `.${m} takes ${want} (here ${args.length})`);
                 if (m === 'push' && args.length !== 1) { for (let i = 0; i < args.length - 1; i++) pre.push(B('add_value_to_list', [poolConst(A(i), scope), lid, null])); return B('add_value_to_list', [poolConst(A(args.length - 1), scope), lid, null]); }
                 if (m === 'pop') return B('remove_value_from_list', [B('length_of_list', [null, lid, null]), lid, null]);
@@ -459,10 +627,14 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
                     return getRef(i);
                 }
                 if (m === 'push') return B('add_value_to_list', [poolConst(A(0), scope), lid, null]);
+                if (m === 'shift') return B('remove_value_from_list', [num(1), lid, null]);
+                if (m === 'unshift') return B('insert_value_to_list', [A(0), lid, num(1), null]);
                 if (m === 'removeAt') return B('remove_value_from_list', [A(0), lid, null]);
                 if (m === 'insertAt') return B('insert_value_to_list', [A(1), lid, A(0), null]);
                 if (m === 'includes') return B('is_included_in_list', [null, lid, null, A(0), null]);
-                err(node, `list method .${m} is not there (push, pop, insertAt, removeAt, includes, indexOf, length). Go over the list with for (let i = 1; i <= ${o}.length; i++)`);
+                if (m === 'sort' && !args.length) err(node, `${o} holds texts: Entry can put only numbers in order. Keep the texts and a list of numbers side by side and sort by the numbers: ${o}_ORDER.sort((a, b) => POINTS[a] - POINTS[b])`);
+                if (m === 'sort') err(node, `${o}.sort() (smallest first), ${o}.sort((a, b) => b - a) or ${o}.sort((a, b) => KEY[a] - KEY[b]): one line behind the =>`);
+                err(node, `list method .${m} is not there (push, pop, shift, unshift, insertAt, removeAt, includes, indexOf, fill, sort, shuffle, reverse, join, sum, max, min, length). Go over the list with for (const v of ${o}) or for (let i = 1; i <= ${o}.length; i++)`);
             }
             if (localRef(scope, o)) err(node, `${o}.${m}(...) is not there: texts have functions instead (strlen, charAt, substr, indexOf, replace, upper, lower)`);
             err(node, `${o ?? '?'}.${m}(...) is not there` + hintFor(`${o}.${m}`));
@@ -483,6 +655,7 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
         }
         if (c.type !== 'Identifier') err(node, 'this cannot be called');
         const known = Object.hasOwn(BUILTINS, name) ? BUILTINS[name] : null;
+        if (!known && (Object.hasOwn(consts, name) || globals.has(name) || lists.has(name))) err(node, `'${name}' 은(는) 이 작품의 변수 이름이라 ${name}(…) 로 부를 수 없습니다 (키트의 함수와 이름이 겹치면 변수의 이름을 바꿉니다)`);
         if (!known) err(node, `unknown function ${name}` + (hintFor(name, [...Object.keys(BUILTINS), ...funcs.keys()]) || ' (node tools/help.mjs lists them)'));
         if (args.length < known.min || args.length > known.max) err(node, `${name}(${known.params}) takes ${known.min}${known.max === known.min ? '' : known.max === Infinity ? ' or more' : '-' + known.max} (here ${args.length})`);
         if (asValue && known.kind === 'c') err(node, `${name}(...) gives no value: write it as a statement of its own`);
@@ -497,7 +670,9 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
             case 'sqr': return B('calc_operation', [null, A(0), null, 'square']);
             case 'rand': return B('calc_rand', [null, A(0), null, A(1), null]);
             case 'str': { let acc = A(0); for (let i = 1; i < args.length; i++) acc = B('combine_something', [null, acc, null, A(i), null]); return acc; }
-            case 'key': return B('is_press_some_key', [String(keyOf(node, evalConst(args[0]))), null]);
+            case 'key':
+                if (!isConstExpr(args[0])) err(node, "key(...): which keys can that be? Write them in the code or in a list ('a', 'left' ...), or go through them: for (const [k, n] of [['a', 1], ['s', 2]]) { if (key(k)) { ... } }");
+                return B('is_press_some_key', [String(keyOf(node, evalConst(args[0]))), null]);
             case 'mouseX': return B('coordinate_mouse', [null, 'x', null]);
             case 'mouseY': return B('coordinate_mouse', [null, 'y', null]);
             case 'mouseDown': return B('is_clicked', [null]);
@@ -629,6 +804,7 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
             case 'penAlpha': return B('set_brush_tranparency', [A(0), null]);
             case 'stopAll': return B('stop_object', ['all', null]);
             case 'stopThread': return B('stop_object', ['thisThread', null]);
+            case 'nextFrame': return B('wait_second', [num(0), null]);
             case 'waitSec': return B('wait_second', [speed === 60 ? A(0) : value({ type: 'BinaryExpression', operator: '*', left: args[0], right: { type: 'Literal', value: speed / 60, raw: String(speed / 60), start: node.start, end: node.end }, start: node.start, end: node.end }, scope, pre), null]);
             case 'waitUntil': {
                 const p2 = [];
@@ -671,7 +847,12 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
                     if (d.id.type !== 'Identifier') err(d, 'one name for each variable (no { } or [ ] on the left)');
                     if (d.init?.type === 'ArrayExpression') err(d, `a list is made at the top of the file (let ${d.id.name} = [];), not inside a function or on(...)`);
                     declareLocal(scope, d.id.name, d);
-                    if (d.init && !d.zeroSkip) { const pre = []; const v = value(d.init, scope, pre); out.push(...pre, setRef(localRef(scope, d.id.name), v, d, scope)); }
+                    if (!d.init && scope.fn?.texts.has(d.id.name)) out.push(setRef(localRef(scope, d.id.name), num(0), d, scope));
+                    if (d.init && !(d.zeroSkip && !scope.fn?.texts.has(d.id.name))) {
+                        const bound = boundInto(localRef(scope, d.id.name), d.id.name, d.init, d, scope);
+                        if (bound) { out.push(...bound); continue; }
+                        const pre = []; const v = value(d.init, scope, pre); out.push(...pre, setRef(localRef(scope, d.id.name), v, d, scope));
+                    }
                 }
                 return;
             case 'ExpressionStatement': {
@@ -782,12 +963,16 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
         if (e.type !== 'AssignmentExpression' && e.type !== 'UpdateExpression') err(e, 'an assignment is expected here');
         // L = [a, b]: emptied, then filled; L.length = 0: emptied
         if (e.type === 'AssignmentExpression' && e.operator === '=' && e.left.type === 'Identifier' && lists.has(e.left.name)) {
-            if (e.right.type !== 'ArrayExpression') err(e, `a list cannot be set whole: empty it (${e.left.name} = [];) and push what it should hold`);
+            if (e.right.type !== 'ArrayExpression') err(e, `a list is set whole only like this: ${e.left.name} = [], [a, b], [...OTHER] (a copy) or Array(n).fill(v); else empty it and push what it should hold`);
             const pre = [];
             const items = e.right.elements.map((x) => B('add_value_to_list', [poolConst(value(x, scope, pre), scope), lists.get(e.left.name).id, null]));
             return [...pre, ...assign({ ...e, right: { type: 'ArrayExpression', elements: [] } }, scope), ...items];
         }
         if (e.left?.type === 'MemberExpression' && !e.left.computed && e.left.property.name === 'length' && lists.has(e.left.object.name) && e.operator === '=' && e.right.value === 0) return assign({ ...e, left: e.left.object, right: { type: 'ArrayExpression', elements: [] } }, scope);
+        if (e.type === 'AssignmentExpression' && e.operator === '=' && e.left.type === 'Identifier') {
+            const bound = boundInto(localRef(scope, e.left.name), e.left.name, e.right, e, scope);
+            if (bound) return bound;
+        }
         const pre = [];
         let target = e.type === 'UpdateExpression' ? e.argument : e.left;
         let op = e.type === 'UpdateExpression' ? (e.operator === '++' ? '+=' : '-=') : e.operator;
@@ -919,6 +1104,12 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
         below[h.object] = hat.y + tall([hat, ...body]) + 40;
         (objectScripts[h.object] ||= []).push([hat, ...body]);
     }));
+    // back in the first scene, 'start' does not come again
+    const back = calledIn(ast.body).find((n) => (n.callee.name === 'scene' && scenes[n.arguments[0]?.value] === Object.values(scenes)[0]) || n.callee.name === 'prevScene');
+    if (back && Object.keys(scenes).length > 1) {
+        const lost = [...new Set(handlers.filter((h) => h.event === 'start' && info[h.object]?.first && h.node !== empty[0]?.[1] && !handlers.some((k) => k.object === h.object && k.event === 'scene')).map((h) => h.object))];
+        if (lost.length) warn(back, `back in the first scene, on('start') of ${lost.join(', ')} does not run again: on(['start', 'scene'], '${lost[0]}', ...) runs both times`);
+    }
     for (const [m, node] of sent) if (!received.has(m)) warn(node, `broadcast('${m}'): no on('msg:${m}', ...) receives it`);
     for (const h of handlers) if (h.event.startsWith('msg:') && !sent.has(h.event.slice(4))) warn(h.node, `on('${h.event}', ...): nothing broadcasts '${h.event.slice(4)}'`);
     if (errors.length) throw new CompileErrors(errors.sort((a, b) => a.line - b.line));
@@ -943,7 +1134,7 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
         array: l.init.map((v, i) => ({ id: `${l.id}_${i}`, data: v })) });
     variables.sort((a, b) => (use.get(b.id) || 0) - (use.get(a.id) || 0));
     return {
-        warnings, hidden: [...labels.values()], passed,
+        warnings, hidden: [...labels.values()], passed, linesOfHidden: [...labels].map(([n, label]) => [label, globals.get(n).line ?? 0]),
         blockLines, srcLines: src.split(String.fromCharCode(10)),
         use: (name) => use.get((globals.get(name) || lists.get(name) || {}).id) || 0,
         variables, functions: outFunctions, objectScripts,

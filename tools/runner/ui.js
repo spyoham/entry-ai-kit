@@ -24,13 +24,17 @@ export const OVERLAY_CSS = `
 .ea-list .ea-idx { width: 22px; text-align: center; color: #000; flex: none; overflow: hidden; }
 .ea-list .ea-cell { flex: 1; margin-right: 4px; height: 17px; border-radius: 2px; background: #e457dc; color: #fff; padding: 0 4px;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ea-bubble { position: absolute; box-sizing: border-box; background: #fff; border: 2px solid #4f80ff; border-radius: 9px; padding: 8px 10px;
-  font-size: 12px; line-height: 16px; white-space: pre; color: #000; }
-.ea-bubble.ea-think { border-style: dashed; }
-.ea-bubble.ea-ask { border-color: #ffb500; }
-.ea-ask-box { position: absolute; left: 10px; right: 10px; bottom: 8px; height: 30px; display: flex; gap: 4px; pointer-events: auto; }
-.ea-ask-box input { flex: 1; min-width: 0; box-sizing: border-box; height: 30px; border: 2px solid #4f80ff; border-radius: 15px; padding: 0 12px; font: inherit; font-size: 13px; outline: none; background: #fff; color: #000; }
-.ea-ask-box button { flex: none; width: 44px; height: 30px; border: 0; border-radius: 15px; background: #4f80ff; color: #fff; font: inherit; cursor: pointer; }
+.ea-bubble { position: absolute; box-sizing: border-box; background: #fff; border: 2px solid #4f80ff; border-radius: 9px; padding: 9px;
+  font-size: 15px; line-height: 18px; white-space: pre; color: #000; }
+.ea-bubble::before, .ea-bubble::after { content: ''; position: absolute; left: 10px; bottom: -11px; width: 12px; height: 11px; background: #4f80ff; clip-path: polygon(0 0, 100% 0, 0 100%); }
+.ea-bubble::after { left: 12px; bottom: -6px; width: 8px; height: 8px; background: #fff; }
+.ea-bubble.ea-west::before { left: auto; right: 10px; clip-path: polygon(0 0, 100% 0, 100% 100%); }
+.ea-bubble.ea-west::after { left: auto; right: 12px; clip-path: polygon(0 0, 100% 0, 100% 100%); }
+.ea-bubble.ea-below::before, .ea-bubble.ea-below::after, .ea-bubble.ea-think::after { display: none; }
+.ea-bubble.ea-think::before { width: 7px; height: 6px; border-radius: 50%; clip-path: none; }
+.ea-ask-box { position: absolute; left: 11px; right: 10px; top: 207px; height: 40px; display: flex; gap: 6px; pointer-events: auto; }
+.ea-ask-box input { flex: 1; min-width: 0; box-sizing: border-box; height: 40px; border: 1px solid #c8d4e0; border-radius: 5px; padding: 0 12px; font: inherit; font-size: 15px; outline: none; background: #fff; color: #000; }
+.ea-ask-box button { flex: none; width: 40px; height: 40px; border: 0; border-radius: 5px; background: #4f80ff; color: #fff; font: inherit; font-size: 20px; font-weight: bold; cursor: pointer; }
 `;
 
 const COLORS = { variable: '#4f80ff', slide: '#4f80ff', timer: '#f4af18', answer: '#f57df1' };
@@ -172,7 +176,8 @@ export class Overlay {
         let used = 0;
         for (let i = 0; i < list.length; i++) {
             const e = list[i];
-            if (e.kind !== 'entity' || !e.dialog || !e.visible) continue;
+            // (what a hidden object says is not to be seen, what it asks is)
+            if (e.kind !== 'entity' || !e.dialog || (!e.visible && e.dialog.mode !== 'ask')) continue;
             let b = this.bubbles[used];
             if (!b) {
                 b = { node: el('div', 'ea-bubble', this.bubbleLayer), text: null, mode: null, w: 0, h: 0, on: true };
@@ -190,15 +195,20 @@ export class Overlay {
                 b.w = b.node.offsetWidth;
                 b.h = b.node.offsetHeight;
             }
-            // above the entity (below when there is no room), on the side towards the middle of the stage
-            const box = boundsOf(e);
+            // above the entity (below when there is no room), on the side towards the middle of the stage; from the size of the text alone
+            const box = boundsOf(e), tw = b.w - 22, th = b.h - 22;
             const bx = box[0], by = box[1], bw = box[2] - box[0], bh = box[3] - box[1];
             let cx;
             let cy;
-            if (by - 20 - 2 > -135) cy = Math.max(by - b.h / 2 - 20 - 10, -135 + b.h / 2 + 10);
-            else cy = Math.min(by + bh + b.h / 2 + 20 + 10, 135 - b.h / 2 - 10);
-            if (bx + bw / 2 < 0) cx = Math.min(bx + bw + b.w / 2, 240 - b.w / 2 - 10);
-            else cx = Math.max(bx - b.w / 2, -240 + b.w / 2 + 10);
+            const above = by - 20 - 2 > -135, left = bx + bw / 2 < 0;
+            if (above) cy = Math.max(by - th / 2 - 20 - 10, -135 + th / 2 + 10);
+            else cy = Math.min(by + bh + th / 2 + 20 + 10, 135 - th / 2 - 10);
+            if (left) cx = Math.min(bx + bw + tw / 2, 240 - tw / 2 - 10);
+            else cx = Math.max(bx - tw / 2, -240 + tw / 2 + 10);
+            b.node.classList.toggle('ea-west', !left);
+            b.node.classList.toggle('ea-below', !above);
+            b.of = e.target.id;
+            b.box = [cx - b.w / 2, -cy - b.h / 2, cx + b.w / 2, -cy + b.h / 2];      // left, bottom, right, top on the stage
             b.node.style.left = `${cx + 240 - b.w / 2}px`;
             b.node.style.top = `${cy + 135 - b.h / 2}px`;
         }
@@ -208,9 +218,16 @@ export class Overlay {
         }
     }
 
+    /** what lies over the stage now: [{ of (id), ask, box: [left, bottom, right, top] }] */
+    get covers() {
+        const out = this.bubbles.filter((b) => b.on && b.box).map((b) => ({ of: b.of, ask: b.mode === 'ask', box: b.box }));
+        if (this.askBox) out.push({ of: null, ask: true, box: [-229, -112, 230, -72] });
+        return out;
+    }
+
     /* ---------------------------------------------------------------------- ask --- */
 
-    showAsk() {
+    showAsk(focus = true) {
         if (this.askBox) this.hideAsk();
         const box = el('div', 'ea-ask-box', this.root);
         const input = el('input', '', box);
@@ -218,7 +235,7 @@ export class Overlay {
         input.autocomplete = 'off';
         const button = el('button', '', box);
         button.type = 'button';
-        button.textContent = '확인';
+        button.textContent = '✓';
         const submit = () => this.vm.submitAnswer(input.value);
         button.addEventListener('click', submit);
         input.addEventListener('keydown', (event) => {
@@ -228,7 +245,7 @@ export class Overlay {
         input.addEventListener('keyup', (event) => event.stopPropagation());
         for (const type of ['pointerdown', 'mousedown', 'touchstart']) box.addEventListener(type, (event) => event.stopPropagation());
         this.askBox = box;
-        setTimeout(() => input.focus(), 0);
+        if (focus) setTimeout(() => input.focus(), 0);
     }
 
     hideAsk() {

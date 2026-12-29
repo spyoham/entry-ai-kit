@@ -9,7 +9,12 @@ import { compileProgram, CompileErrors } from './ejs.mjs';
 import { expandMacros } from './inline.mjs';
 import { packEnt } from './pack.mjs';
 import { partsFor } from './parts.mjs';
-import { pngSize, packModels } from './kit.mjs';
+import { expandLists } from './lists.mjs';
+import { extrasFor } from './extras.mjs';
+import { scan, giveSounds, platesBehind, backgroundsBehind, turnSideways } from './scan.mjs';
+import { letGo } from './browser.mjs';
+import { pngSize, packModels, readySound, readyNames } from './kit.mjs';
+import { drawSvgs, svgPicture, DENSITY } from './svg.mjs';
 import { checkCredit, ROOT } from './credit.mjs';
 
 const LIST_MAX = 5000;      // Entry keeps no more items in a list
@@ -51,7 +56,8 @@ export async function buildWork(arg, { out } = {}) {
         const at = /work\.mjs[^:\n]*:(\d+)/.exec(e.stack ?? '');
         throw new BuildError(`work.mjs${at ? ':' + at[1] : ''} ${e.name}: ${e.message}`);
     }
-    const work = mod.default;
+    // (objects: lists in the list are fine: slider(...) gives several)
+    const work = mod.default && Array.isArray(mod.default.objects) ? { ...mod.default, objects: mod.default.objects.flat(Infinity) } : mod.default;
     if (!work || !Array.isArray(work.objects) || !work.objects.length) throw new BuildError('work.mjs: export default { name, sources, objects: [...] } 가 필요합니다');
     const warnings = [];
     const wrong = [];               // all the mistakes found, told together
@@ -91,16 +97,44 @@ export async function buildWork(arg, { out } = {}) {
         line = text.split('\n').length;
     }
     if (wrong.length) throw new BuildError(wrong.join('\n'));
+    const attached = line;           // (what comes from here on is not the work's own code)
+    // burst(...), talk(...): their objects and code
+    let extra;
+    const asides = [];          // [{ node, message }]
+    try {
+        const found = scan(text, { ...data, ...consts });
+        extra = extrasFor(found, work);
+        asides.push(...extra.asides, ...giveSounds(found, work.objects, { ready: readySound, names: readyNames(), data: { ...data, ...consts } }));
+        turnSideways(found, work.objects);
+        const scene1 = (work.scenes ?? ['장면 1'])[0], twice = [...new Map(found.frames.map((n) => [n.loc.start.line, n])).values()];
+        warnings.push(...backgroundsBehind(work.objects, found, scene1), ...platesBehind(work.objects, found, scene1));
+        if (twice.length) asides.push({ node: twice[0], message: `for (;;) 는 한 바퀴마다 저절로 한 프레임을 쉬므로 그 끝의 nextFrame() 은 빼고 만들었습니다 (${twice.length}곳: 있으면 두 프레임에 한 바퀴). 고칠 것은 없습니다` });
+    } catch (e) { throw new BuildError(e.message); }
+    if (extra.source) {
+        work.objects = [...extra.objects, ...work.objects];
+        Object.assign(data, extra.data);
+        starts.push({ file: '(효과와 말 상자)', line });
+        text += extra.source;
+        line = text.split('\n').length;
+    }
+    for (const o of work.objects) if (o?.source) {
+        starts.push({ file: `(${o.id} 단추)`, line });
+        text += o.source;
+        line = text.split('\n').length;
+    }
     const whereIs = (n) => { let hit = starts[0]; for (const s of starts) if (s.line <= n) hit = s; return `${hit.file}:${n - hit.line + (hit.at ?? 1)}`; };
 
     // ---- scenes and objects
     const sceneNames = work.scenes ?? ['장면 1'];
     const scenes = sceneNames.map((name, i) => ({ id: 'sc' + String(i + 1).padStart(2, '0'), name }));
     const sceneOf = Object.fromEntries(scenes.map((s) => [s.name, s.id]));
-    const ids = work.objects.map((o) => o.id);
+    const ids = work.objects.map((o) => o?.id);
     for (const o of work.objects) {
+        // pictures of the same name (all rects are called rect) are numbered: rect, rect2 ...
+        const taken = new Set();
+        o?.pictures?.forEach((p, i) => { let name = p.name; for (let k = 2; taken.has(name); k++) name = p.name + k; taken.add(name); if (name !== p.name) o.pictures[i] = { ...p, name }; });
         if (!o || !o.kind) throw new BuildError('work.mjs: objects 에는 sprite(...) 나 textBox(...) 를 넣습니다');
-        if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(o.id)) throw new BuildError(`오브젝트 id '${o.id}': 영문자, 숫자, _ 만 씁니다 (보이는 이름은 name 에)`);
+        if (!/^[\p{L}_][\p{L}\p{N}_]*$/u.test(o.id)) throw new BuildError(`오브젝트 id '${o.id}': 글자, 숫자, _ 만 씁니다 (보이는 이름은 name 에)`);
         if (ids.indexOf(o.id) !== ids.lastIndexOf(o.id)) throw new BuildError(`오브젝트 id '${o.id}' 가 두 번 나옵니다`);
         if (o.scene !== null && !(o.scene in sceneOf)) throw new BuildError(`오브젝트 '${o.id}': 장면 '${o.scene}' 이 scenes 에 없습니다`);
     }
@@ -108,18 +142,24 @@ export async function buildWork(arg, { out } = {}) {
     // ---- compile
     let expanded, count;
     try { ({ src: expanded, count } = expandMacros(text)); } catch (e) { throw new BuildError('매크로: ' + e.message); }
+    // FPS: frames a second, unless the work has a name like that itself
+    if (!/\b(const|let|function)\s+FPS\b|,\s*FPS\s*=/.test(expanded)) consts.FPS ??= work.speed ?? 60;
+    // L.sort(), L = Array(200).fill(0) ...: functions of their own
+    const grown = expandLists(expanded, { data, consts });
+    expanded = grown.src;
     // functions of tools/parts that the source calls, and lists that data fills without the source declaring them
     const parts = partsFor(expanded, Object.keys(consts));
     if (parts.clash.length) throw new BuildError(`부품이 쓰는 이름과 겹칩니다: ${parts.clash.join(', ')} — 작품의 것을 다른 이름으로 바꿉니다`);
     if (!expanded.endsWith('\n')) expanded += '\n';
     const append = (file, at, code) => { starts.push({ file, line: expanded.split('\n').length, at }); expanded += code + '\n'; };
     for (const c of parts.chunks) append(c.file, c.line, c.text);
+    for (const c of grown.chunks) append('리스트 부품', 1, c.trimEnd());
     const lists = Object.keys(data).filter((n) => !new RegExp(`^\\s*(let|const)\\b[^;]*\\b${n}\\s*=`, 'm').test(expanded) && new RegExp(`\\b${n}\\b`).test(expanded));
     if (lists.length) append('data', 1, lists.map((n) => `let ${n} = [];`).join(' '));
     const info = Object.fromEntries(work.objects.map((o) => [o.id, { kind: o.kind, scene: o.scene ?? sceneNames[0], first: (o.scene ?? sceneNames[0]) === sceneNames[0], pictures: o.pictures.map((p) => p.name), sounds: o.sounds.map((s) => s.name) }]));
     let prog;
     try {
-        prog = compileProgram([expanded], { speed: work.speed ?? 60, consts, objects: ids, scenes: sceneOf, info, nameArgs: { ...(models?.nameArgs ?? NO_MODELS), turnTo: { index: 0, names: viewed, what: 'views(...) 그림을 가진 오브젝트' } }, nameOf: (o) => work.objects.find((x) => x.id === o)?.name ?? o, ...(work.options ?? {}) });
+        prog = compileProgram([expanded], { speed: work.speed ?? 60, blankLists: Object.keys(data).filter((l) => data[l].includes('')), data: { ...data, ...consts }, consts, objects: ids, scenes: sceneOf, info, nameArgs: { ...(models?.nameArgs ?? NO_MODELS), turnTo: { index: 0, names: viewed, what: 'views(...) 그림을 가진 오브젝트' } }, nameOf: (o) => work.objects.find((x) => x.id === o)?.name ?? o, ...(work.options ?? {}) });
     } catch (e) {
         if (!(e instanceof CompileErrors)) throw new BuildError('컴파일: ' + e.message + (process.env.EJS_DEBUG ? '\n' + e.stack : ''));
         const lines = expanded.split('\n');
@@ -130,6 +170,7 @@ export async function buildWork(arg, { out } = {}) {
 
     // ---- data put into lists, variables shown on the stage
     for (const w of prog.warnings) warnings.push(`${whereIs(w.line)} ${w.message}`);
+    for (const a of asides) warnings.push(`${whereIs(a.node.loc?.start.line ?? 1)} ${a.message}`);
     for (const [name, items] of Object.entries(data)) {
         const v = prog.variables.find((x) => x.variableType === 'list' && x.name === name);
         if (!v) { if (work.data && name in work.data) warnings.push(`data.${name}: 코드가 이 리스트를 쓰지 않습니다`); continue; }
@@ -146,6 +187,16 @@ export async function buildWork(arg, { out } = {}) {
     }
 
     // ---- pictures and sounds
+    // the pictures of one object are all as fine: a file next to a drawing is drawn too
+    for (const o of work.objects) if (o.pictures.some((p) => p.svg || p.density === DENSITY)) o.pictures.forEach((p, i) => {
+        if (p.density === DENSITY || p.svg) return;
+        if (p.w === 1 && p.h === 1) { o.pictures[i] = { ...p, density: DENSITY }; return; }
+        const buf = p.buf ?? (fs.existsSync(path.join(dir, p.file)) ? fs.readFileSync(path.join(dir, p.file)) : null);
+        if (!buf) return;           // (told below)
+        const { w, h } = pngSize(buf);
+        o.pictures[i] = svgPicture(w, h, `<image width="${w}" height="${h}" href="data:image/png;base64,${buf.toString('base64')}"/>`, { name: p.name });
+    });
+    try { warnings.push(...await drawSvgs(work.objects.flatMap((o) => o.pictures))); } catch (e) { throw new BuildError(e.message); }
     let seq = 0;
     const objects = work.objects.map((o) => {
         const pictures = o.pictures.map((p) => {
@@ -167,11 +218,9 @@ export async function buildWork(arg, { out } = {}) {
             if (ext === 'wav') warnings.push(`오브젝트 '${o.id}': ${s.file} — 엔트리 사이트에서는 wav 가 소리 나지 않을 수 있습니다. mp3 로 바꿔 넣거나 sfx('jump') 같은 키트의 효과음을 씁니다`);
             return { id: 's' + (++seq).toString(36).padStart(3, '0'), name: s.name, buf, ext, duration: s.duration ?? (ext === 'wav' ? wavDuration(buf) : 0) ?? 1 };
         });
-        const names = pictures.map((p) => p.name);
-        if (new Set(names).size !== names.length) throw new BuildError(`오브젝트 '${o.id}': 그림 이름이 겹칩니다 (${names.join(', ')}) — pic.…({ name }) 으로 이름을 줍니다`);
         return {
             id: o.id, name: o.name, objectType: o.kind === 'textBox' ? 'textBox' : 'sprite', rotateMethod: o.rotateMethod, text: o.text,
-            scene: o.scene === null ? scenes[0].id : sceneOf[o.scene], pictures, sounds, entity: o.entity, script: prog.objectScripts[o.id] ?? [],
+            scene: o.scene === null ? scenes[0].id : sceneOf[o.scene], pictures, sounds, entity: finer(o), script: prog.objectScripts[o.id] ?? [],
         };
     });
     for (const o of objects) if (!o.script.length && o.objectType === 'sprite' && o.pictures.every((p) => p.w === 1 && p.h === 1)) warnings.push(`오브젝트 '${o.id}': 코드도 그림도 없습니다`);
@@ -183,7 +232,16 @@ export async function buildWork(arg, { out } = {}) {
     if (jsonBytes > SAVE_MAX) warnings.push(`작품 자료가 ${(jsonBytes / 1e6).toFixed(1)} MB 입니다: 엔트리 사이트는 약 16 MB 를 넘는 작품을 저장하지 못합니다`);
     const stats = { blocks, variables: prog.variables.filter((v) => v.variableType !== 'list').length, lists: prog.variables.filter((v) => v.variableType === 'list').length,
         functions: prog.functions.length, objects: objects.length, macros: count, bytes: fs.statSync(file).size };
-    return { id, dir, file, project, stats, warnings, work, quiet: [...prog.hidden.filter((n) => /^임시\d+$/.test(n)), ...prog.passed, ...parts.names, ...Object.keys(data).filter((n) => /^VIEW_/.test(n)), ...Object.keys(models?.data ?? {}), ...(work.uses ?? []).flatMap((u) => [...Object.keys(u.data ?? {}), ...Object.keys(u.consts ?? {})])] };
+    /** the line a block comes from: 'main.js:12  the line' */
+    const code = expanded.split('\n');
+    const lineOf = (block) => { const n = prog.blockLines[block]; return n ? `${whereIs(n)}  ${short((code[n - 1] ?? '').trim())}` : null; };
+    return { id, dir, file, project, stats, warnings, work, lineOf, added: extra.objects.map((o) => o.id), quiet: [...prog.hidden.filter((n) => /^임시글?\d+(_|$)/.test(n)), ...prog.linesOfHidden.filter(([, l]) => l >= attached).map(([n]) => n), ...work.objects.flatMap((o) => [...(o.source ?? '').matchAll(/^let ([^\s=;]+)/gm)].map((m) => m[1])), ...prog.passed, ...parts.names, ...grown.names, ...extra.names, ...Object.keys(extra.data), ...Object.keys(data).filter((n) => /^VIEW_/.test(n)), ...Object.keys(models?.data ?? {}), ...(work.uses ?? []).flatMap((u) => [...Object.keys(u.data ?? {}), ...Object.keys(u.consts ?? {})])] };
+}
+
+/** where an object stands and how large it is, for pictures with more pixels than stage units */
+function finer(o) {
+    const d = o.pictures[0]?.density ?? 1;
+    return d === 1 || o.kind === 'textBox' ? o.entity : { ...o.entity, scaleX: o.entity.scaleX / d, scaleY: o.entity.scaleY / d };
 }
 
 export function report(err) {
@@ -200,4 +258,6 @@ if (process.argv[1] && import.meta.url === url.pathToFileURL(path.resolve(proces
         for (const w of r.warnings) console.log('주의: ' + w);
         console.log(`만들었습니다: ${path.relative(process.cwd(), r.file)}  (블록 ${r.stats.blocks}, 변수 ${r.stats.variables}, 리스트 ${r.stats.lists}, 함수 ${r.stats.functions}, 오브젝트 ${r.stats.objects}, ${(r.stats.bytes / 1024).toFixed(1)} KB)`);
     } catch (e) { report(e); }
+    await letGo();
+    process.exit(0);
 }

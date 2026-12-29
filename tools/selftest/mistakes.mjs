@@ -20,6 +20,10 @@ export const mistakes = [
     ['복제본에 넘기는 값의 수', "on('start', 'a', function () {\n  cloneOf('t', 1);\n});\non('clone', 't', function (p, q) {\n  write(p + q);\n});\n", /main\.js:2 .*takes 2/],
     ['값을 받지 않는 복제본', "on('start', 'a', function () {\n  cloneOf('t', 1);\n});\non('clone', 't', function () {\n  write('x');\n});\n", /main\.js:2 .*no on\('clone'/],
     ['시작에 매개변수', "on('start', 'a', function (p) {\n  setX(1);\n});\n", /main\.js:1 .*clone/],
+    ['key 에 변수', run('  for (const k of L) { if (key(k)) { hide(); } }', 'let L = ["건반", "단추"];\n'), /main\.js:3 .*which keys can that be/],
+    ['펼친 반복 안의 break', run('  for (const k of ["a", "s"]) { if (key(k)) { break; } }'), /main\.js:2 .*break/],
+    ['글자 리스트의 정렬', run('  L.sort();', 'let L = ["나", "가"];\n'), /main\.js:3 .*texts/],
+    ['여러 줄짜리 정렬 함수', run('  L.sort((a, b) => { return a - b; });', 'let L = [];\n'), /main\.js:3 .*sort\(\(a, b\) => b - a\)/],
     ['setTimeout', run('  setTimeout(1, 2);'), /main\.js:2 .*waitSec/],
     ['모르는 이벤트', 'on("tick", "a", function () {\n});\n', /main\.js:1 .*tick/],
 ];
@@ -27,8 +31,9 @@ export const mistakes = [
 /** the same, for what builds but is probably not meant */
 export const warnings = [
     ['없는 소리', run('  sound("coim");'), /main\.js:2 .*coim/],
+    ['얼굴이 없는 사람', run('  talk("민수", "안녕", "smile");'), /main\.js:2 .*민수.*people: \{/],
     ['받는 곳이 없는 신호', run('  broadcast("끝");'), /main\.js:2 .*끝/],
     ['보내는 곳이 없는 신호', 'on("msg:끝", "a", function () {\n  hide();\n});\n', /main\.js:1 .*끝/],
-    ['빈 글자로 시작하는 변수', 'let s = "";\n' + run('  say(s);'), /main\.js:1 .*0/],
+    ['빈 글자로 시작하는 오브젝트 변수', 'let a$s = "";\n' + run('  say(a$s);'), /main\.js:1 .*0/],
     ['글상자가 아닌 곳에 write', run('  write("x");'), /main\.js:2 .*write/],
 ];

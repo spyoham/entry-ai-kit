@@ -27,7 +27,7 @@ export function partIndex() {
             const about = [];
             while (above >= 0 && lines[above].startsWith('//')) about.unshift(lines[above--].slice(2).trim());
             const entry = { file, line: st.loc.start.line, text: src.slice(st.start, st.end), uses: [...uses], about: about.join(' '), kind: st.type === 'FunctionDeclaration' ? 'function' : st.kind };
-            if (st.type === 'FunctionDeclaration') { entry.params = st.params.map((p) => p.name); index.set(st.id.name, entry); } else for (const d of st.declarations) index.set(d.id.name, { ...entry, key: st.start });
+            if (st.type === 'FunctionDeclaration') { entry.params = st.params.map((p) => (p.type === 'AssignmentPattern' ? `${p.left.name} = ${src.slice(p.right.start, p.right.end)}` : p.name)); index.set(st.id.name, entry); } else for (const d of st.declarations) index.set(d.id.name, { ...entry, key: st.start });
         }
     }
     return index;

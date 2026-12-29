@@ -21,8 +21,8 @@ export default {
         ...model.actor('keeper', { shirt: '#ffb703', pants: '#1d3557', hair: '#1b1b1f' }),
     },
     objects: [
-        textBox('message', { text: '', y: 60, fontSize: 30, color: '#ffffff', bold: true }),
-        textBox('hud', { text: '', y: 119, fontSize: 14, color: '#ffffff', bold: true }),
+        textBox('message', { text: '', y: 60, fontSize: 30, color: '#14213d', bold: true }),
+        textBox('hud', { text: '', y: 119, fontSize: 14, color: '#14213d', bold: true }),
         textBox('help', { text: '마우스로 겨누고, 누르고 있다가 놓으면 참', y: -122, fontSize: 12, color: '#ffffff' }),
         sprite('gauge', { name: '힘과 조준' }),
         sprite('pen', { name: '사람과 공', sounds: [sfx('kick'), sfx('hit'), sfx('win'), sfx('lose')] }),

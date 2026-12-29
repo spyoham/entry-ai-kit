@@ -20,6 +20,16 @@ export function checkEdit() {
     is('지우기', run(change('main.js', '        a += 1;', '')).get('main.js'), before.replace('        a += 1;\n', ''));
     is('새 파일', run(change('new.js', '', 'let z = 1;')).get('new.js'), 'let z = 1;\n');
     is('줄 끝 모양을 지킴', run(change('crlf.js', 'let c = 2;', 'let c = 3;')).get('crlf.js'), 'let b = 1;\r\nlet c = 3;\r\n');
+    const long = Array.from({ length: 30 }, (_, i) => `let v${i} = ${i};`).join('\n');
+    fs.writeFileSync(path.join(dir, 'long.js'), long + '\n');
+    tells('긴 파일이 몇 줄만 남게 됨', change('long.js', '', 'let v1 = 5;'), /30줄인데 1줄만.*--whole/);
+    is('다시 쓴 긴 파일', run(change('long.js', '', long.replaceAll('let v', 'let w'))).get('long.js'), long.replaceAll('let v', 'let w') + '\n');
+    is('줄의 일부분', run(change('main.js', 'a += 1;', 'a += 7; b(a);') + change('main.js', "('start', 'o',", "('start', 'p',")).get('main.js'), before.replace('a += 1;', 'a += 7; b(a);').replace("'o'", "'p'"));
+    is('줄의 일부분, 뒤에 붙인 설명', run(change('main.js', "on('start',", "on('scene',   // 바꿈")).get('main.js'), before.replace("on('start',", "on('scene',   // 바꿈\n"));
+    is('빈칸 수가 달라도', run(change('main.js', 'let a = 1; // 하나', 'let a = 2; // 둘')).get('main.js'), before.replace('let a = 1;   // 하나', 'let a = 2; // 둘'));
+    is('줄 가운데에서 다음 줄까지', run(change('main.js', 'function () {\n  for (;;) {', 'function () {\n    while (a < 9) {')).get('main.js'), before.replace('for (;;)', 'while (a < 9)'));
+    tells('수의 일부분은 아님', change('crlf.js', 'b = 1; let c', 'b = 3; let c').replace('1;', '1; let x;'), /이런 줄이 없습니다|비슷한 곳/);
+    tells('일부분이 여러 군데', change('long.js', '= 1', '= 5'), /이런 줄이 없습니다|비슷한 곳|같은 곳이/);
     tells('여러 군데', change('main.js', 'a;', 'b;'), /2군데.*7, 8/);
     tells('비슷한 곳', change('main.js', 'let a = 2;', 'let a = 3;'), /비슷한 곳[\s\S]*let a = 1;/);
     tells('없는 파일', change('no.js', 'x', 'y'), /없는 파일/);

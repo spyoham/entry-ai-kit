@@ -22,8 +22,8 @@ export default {
     sources: ['main.js'],
     data: { VX, VY, VZ, FA, FB, FC, FD, FCOL },
     objects: [
-        textBox('info', { text: '끌어서 돌리기', x: 0, y: -120, fontSize: 12, color: '#9aa3b5' }),
+        textBox('info', { text: '끌어서 돌리기', x: 0, y: -120, fontSize: 12, color: '#d5dcec' }),
         sprite('pen', { name: '붓' }),                      // 그림 없이 붓으로만 그리는 오브젝트
-        sprite('back', { name: '배경', pictures: [pic.rect(480, 270, '#12151c')] }),
+        sprite('back', { name: '배경', pictures: [pic.scene('pattern', { color: '#1c2333' })] }),
     ],
 };

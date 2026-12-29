@@ -61,6 +61,17 @@ export async function checkParts() {
     }).filter(Boolean);
     out.push([`부품 math의 값 ${got.length}개가 자바스크립트와 같음`, run.errors[0] ?? (wrong.length ? `${wrong.length}개 다름: ${wrong.slice(0, 4).join(' | ')}` : null)]);
 
+    // ---- the smallest and the largest, put into a variable, given back, kept in the variable itself
+    const EDGES = ['Math.min(a, 0)', 'Math.max((d - 5), Math.min(-1, 3))', 'Math.min(6, Math.min(d, a))', 'Math.min(Math.max(a, 2), d)', 'Math.max((6 - clamp(c, -5, 12)), Math.min((d <= b ? d : a), Math.min(b, c)))', 'Math.min((a == b ? d : a), a)', 'Math.max(Math.max(2, -2), c)',
+        'Math.min((a - b), b)', 'clamp(Math.max((a + d), 2), -5, 8)', 'Math.min(5, 3)', 'Math.min(Math.min(a, b), Math.max(c, d))', 'Math.max(a, Math.min(b, a))', 'Math.min(3, a, b, c - 1)', 'Math.max(-3, Math.min(4, a + b))', 'Math.min(up(1), b)', 'Math.max(b, up(1))'];
+    const places = [];
+    for (let a = -2; a < 7; a += 4) for (let b = -1; b < 6; b += 3) for (let c = -3; c < 14; c += 8) places.push([a, b, c, a - b]);
+    run = start(`let OUT = [];\nlet b9 = 0;\nfunction up(n) { b9 += n; return b9; }\n${EDGES.map((e, i) => `function f${i}(a, b, c, d) { b9 = c; let x = ${e}; b9 = c; let y = 1; y = ${e}; b9 = c; b = ${e}; return x * 10000 + y * 100 + b; }\n`).join('')}on('start', 'o', function () {\n${places.map((p) => EDGES.map((e, i) => `OUT.push(f${i}(${p.join(', ')}));`).join('\n')).join('\n')}\n});\n`);
+    run.frames(3);
+    got = run.list('OUT').map(Number);
+    wrong = places.flatMap((p) => EDGES.map((e) => { const v = new Function('a', 'b', 'c', 'd', 'clamp', `let b9 = c; const up = (n) => (b9 += n); return ${e};`)(...p, (v, lo, hi) => Math.min(Math.max(v, lo), hi)); return [e, p, v * 10000 + v * 100 + v]; })).filter(([, , v], i) => got[i] !== v).map(([e, p, v]) => `${e} (${p}): ${v} 이어야 함`);
+    out.push([`Math.min 과 Math.max ${got.length}가지가 자바스크립트와 같음`, run.errors[0] ?? (wrong.length ? `${wrong.length}개 다름: ${wrong.slice(0, 3).join(' | ')}` : null)]);
+
     // ---- text
     run = start(program(TEXT));
     run.frames(3);

@@ -138,7 +138,8 @@ export class Compiler {
         this.model = model;
         this.exact = (opts.mode ?? 'entry') !== 'js';
         this.tess = opts.tessvm === true; // the few things tessvm does differently from Entry
-        this.promote = opts.promote !== false; // global variables in locals for the time of a loop
+        this.trace = opts.trace === true; // (kit) R.at: the block that runs, to tell where a mistake is
+        this.promote = opts.promote !== false && !this.trace; // global variables in locals for the time of a loop
         // variables somebody outside the work reads or writes stay where they are
         this.keptOut = new Set();
         model.globals.forEach((v, i) => {
@@ -465,6 +466,7 @@ export class Compiler {
         for (const block of blocks) {
             if (!isBlock(block)) continue;
             cx.temp = 0;
+            if (this.trace) out += `${ind}R.at = ${JSON.stringify(block.id)};\n`;
             out += this.stmt(block, cx, ind);
         }
         return out;
@@ -1301,7 +1303,7 @@ export class Compiler {
                 if (!ls) return { c: '0', t: I, k: 0 };
                 const et = this.vt.get(ls.id) || 0;
                 const t = (et || I) | I;
-                if (isNum(at.t)) {
+                if (isNum(at.t) && !this.trace) {
                     const q = this.tmp(cx);
                     const index = isI32(at.k) ? String(at.k - 1) : `${at.c} - 1`;
                     return { c: `((${q} = ${ls.c}[${index}]) !== undefined ? ${q} : ${this.hp('lmiss')}())`, t, imp: at.imp };
@@ -1321,7 +1323,9 @@ export class Compiler {
             case 'get_func_variable': {
                 const id = text(p[0]);
                 if (!cx.fn || !cx.fn.localSet.has(id)) { this.note('get_func_variable'); return { c: '0', t: I, k: 0 }; }
-                return { c: `v_${ident(id)}`, t: this.typeOf(cx.fn.id + ':' + id) };
+                // (kit) Entry gives `value || 0`: an empty text or NaN in a function's variable is read as 0
+                const t = this.typeOf(cx.fn.id + ':' + id);
+                return t === I ? { c: `v_${ident(id)}`, t } : { c: `(v_${ident(id)} || 0)`, t: t | I };
             }
             case 'message_cast_wait': return { c: `${this.op('raise')}(${this.field(p[0], cx)})`, t: S, imp: true };
 

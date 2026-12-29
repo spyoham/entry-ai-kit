@@ -534,7 +534,7 @@ export function makeOps(vm) {
 
     /* -------------------------------------------------------------------- sound --- */
 
-    const soundOf = (e, id) => e.target.getSound(id);
+    const soundOf = (e, id) => { const s = e.target.getSound(id); if (!s) (vm.missingSounds ??= new Map()).set(`${e.target.id}\n${id}`, [e.target.id, id]); return s; };
     const durationMs = (ms) => {
         const end = vm.now() + ms;
         return function* () { do { yield; } while (vm.now() < end); };

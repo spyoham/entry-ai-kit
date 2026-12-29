@@ -23,7 +23,7 @@ function shorten(run, { play, frames, actions, goal, lost, random }) {
         const done = [];
         let used = 0, there = false;
         for (const [a, wish] of next) {
-            run.hold(actions[a]);
+            run._keys(actions[a]);
             done.push([a, 0]);
             for (let k = 0; k < wish && vm.running && !there && used < frames; k++) { vm.tick(); used++; done.at(-1)[1]++; there = vm.running && !!goal(run); if (!there && lost(run)) { used = frames; } }
             if (there || used >= frames || !vm.running) break;
@@ -89,7 +89,7 @@ export function search(run, { keys, goal, lost = () => false, progress = () => 0
         const play = copy(from.play);
         let { frames } = from, left = 0, idle = 0;
         while (frames < longest && idle < TIRED) {
-            if (left <= 0) { const a = Math.floor(random() * actions.length); run.hold(actions[a]); play.push([a, 0]); left = 3 + Math.floor(random() * random() * 32); }
+            if (left <= 0) { const a = Math.floor(random() * actions.length); run._keys(actions[a]); play.push([a, 0]); left = 3 + Math.floor(random() * random() * 32); }
             vm.tick();
             play.at(-1)[1]++;
             frames++;
