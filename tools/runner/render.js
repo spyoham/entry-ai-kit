@@ -6,9 +6,14 @@
  * pen records are the runtime's own buffers, uploaded as they are; a layer that only grew since the
  * last frame uploads only what was added.
  *
+ * A work's screen of pixels (vm.screen, see extras.js) is one texture drawn first, behind it all.
+ *
  * Stage units: x -240..240, y -135..135 (up). Everything is premultiplied alpha.
  */
-import { paintTextBox, boxOrigin } from './text.js';
+import { paintTextBox, paintedSize, boxCorner } from './text.js';
+
+/** Text boxes are repainted in one frame until this much time went into it; the rest wait (see `textTexture`). */
+const TEXT_BUDGET_MS = 10;
 
 const STAGE_W = 480;
 const STAGE_H = 270;
@@ -45,6 +50,14 @@ void main() {
     }
     o = c * u_alpha;
 }`;
+
+// The screen's pixels arrive as 0xFFRRGGBB numbers, whose bytes in memory are b, g, r, a.
+const SCREEN_FS = `#version 300 es
+precision mediump float;
+uniform sampler2D u_tex;
+in vec2 v_uv;
+out vec4 o;
+void main() { o = vec4(texture(u_tex, v_uv).bgr, 1.0); }`;
 
 // One stroke segment per instance, nine vertices: the quad (mitred into its neighbours) and the
 // bevel triangle that closes the joint at its far end when the mitre would be too long.
@@ -126,6 +139,34 @@ void main() { o = v_color; }`;
 
 const IDENTITY = new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]);
 
+/**
+ * The colour effect of the effect block of older Entry versions: a turn of the hue by so many
+ * degrees (createjs' ColorMatrix.adjustHue, which Entry draws it with; no further than half a turn).
+ */
+function hueMatrix(hue, out) {
+    const turned = ((hue % 360) + 360) % 360;
+    const r = (Math.min(180, Math.max(-180, turned)) / 180) * Math.PI;
+    const cos = Math.cos(r);
+    const sin = Math.sin(r);
+    const R = 0.213;
+    const G = 0.715;
+    const B = 0.072;
+    // column-major mat3; rows are createjs' matrix rows
+    out[0] = R + cos * (1 - R) + sin * -R; out[3] = G + cos * -G + sin * -G; out[6] = B + cos * -B + sin * (1 - B);
+    out[1] = R + cos * -R + sin * 0.143; out[4] = G + cos * (1 - G) + sin * 0.14; out[7] = B + cos * -B + sin * -0.283;
+    out[2] = R + cos * -R + sin * -(1 - R); out[5] = G + cos * -G + sin * G; out[8] = B + cos * (1 - B) + sin * B;
+    return out;
+}
+/** a × b of two column-major mat3 (b is applied to the colour first). */
+function times(a, b, out) {
+    for (let col = 0; col < 3; col++) {
+        for (let row = 0; row < 3; row++) {
+            out[col * 3 + row] = a[row] * b[col * 3] + a[3 + row] * b[col * 3 + 1] + a[6 + row] * b[col * 3 + 2];
+        }
+    }
+    return out;
+}
+
 /** Entry's colour effect: a rotation in one of three colour planes, by thirds of the range. */
 function colorMatrix(hsv, out) {
     const r = (hsv * 3.6 * 3 * Math.PI) / 180;
@@ -181,8 +222,11 @@ export class Renderer {
         this.scale = 1; // device pixels per stage unit
         this.layers = new Map(); // PenLayer -> gl state
         this.texts = new Map(); // entity or stamp -> text texture
+        this.solids = new Map(); // colour -> texture of it
         this.pictures = new Set(); // pictures that hold a texture
         this.matrix = new Float32Array(9);
+        this.matrixHue = new Float32Array(9);
+        this.matrixBoth = new Float32Array(9);
         this.stats = { draws: 0, segments: 0, triangles: 0, uploads: 0 };
         this.lost = false;
         canvas.addEventListener('webglcontextlost', (event) => { event.preventDefault(); this.lost = true; });
@@ -196,6 +240,7 @@ export class Renderer {
         this.gl = gl;
         this.layers.clear();
         this.texts.clear();
+        this.solids.clear();
         for (const p of this.pictures) p.tex = null;
         this.pictures.clear();
 
@@ -204,6 +249,12 @@ export class Renderer {
         for (const name of ['u_xf', 'u_box', 'u_origin', 'u_tex', 'u_color', 'u_bright', 'u_alpha', 'u_fx']) {
             this.spriteU[name] = gl.getUniformLocation(this.sprite, name);
         }
+        this.screenProg = program(gl, SPRITE_VS, SCREEN_FS);
+        this.screenU = {};
+        for (const name of ['u_xf', 'u_box', 'u_origin', 'u_tex']) this.screenU[name] = gl.getUniformLocation(this.screenProg, name);
+        this.screenTex = null;
+        this.screenSeen = { version: -1, w: 0, h: 0 };
+        this.maxTexture = gl.getParameter(gl.MAX_TEXTURE_SIZE);
         this.brush = program(gl, BRUSH_VS, FLAT_FS);
         this.paint = program(gl, PAINT_VS, FLAT_FS);
 
@@ -232,8 +283,12 @@ export class Renderer {
         this.layers.clear();
         for (const rec of this.texts.values()) if (rec.tex) gl.deleteTexture(rec.tex);
         this.texts.clear();
+        for (const tex of this.solids.values()) gl.deleteTexture(tex);
+        this.solids.clear();
         for (const p of this.pictures) { if (p.tex) gl.deleteTexture(p.tex); p.tex = null; }
         this.pictures.clear();
+        if (this.screenTex) { gl.deleteTexture(this.screenTex); this.screenTex = null; }
+        this.screenSeen.version = -1;
         this.boundTex = null;
         this.vao = null;
         this.vm = vm;
@@ -295,13 +350,19 @@ export class Renderer {
         const need = this.scale * Math.max(Math.abs(item.scaleX), Math.abs(item.scaleY), 0.01);
         let raster = 1;
         while (raster < need && raster < 8) raster *= 2;
-        const limit = 4096 / Math.max(item.width + 40, item.height + 40, 1);
+        const limit = 4096 / paintedSize(item);
         if (raster > limit) raster = Math.max(limit, 0.25);
         if (!rec) {
             rec = { tex: null, canvas: this.opts.textCanvas ? this.opts.textCanvas() : document.createElement('canvas'), version: -1, epoch: -1, raster: 0, info: null, used: 0 };
             this.texts.set(item, rec);
         }
         if (rec.version !== item.textVersion || rec.epoch !== this.fontEpoch || rec.raster !== raster || rec.w !== item.width || rec.h !== item.height) {
+            // Painting a very long text takes tens of milliseconds. When many of them are due in one
+            // frame (a work that shows dozens of pictures written as text at once) the rest wait for
+            // the next frames, so that the page does not stand still: a box waits with what it showed
+            // before, a new one comes a few frames late.
+            if (this.textSpent > TEXT_BUDGET_MS) { this.textWaiting++; return rec.tex ? rec : null; }
+            const began = performance.now();
             rec.info = paintTextBox(rec.canvas, item, raster);
             const gl = this.gl;
             if (!rec.tex) rec.tex = gl.createTexture();
@@ -318,9 +379,37 @@ export class Renderer {
             rec.w = item.width;
             rec.h = item.height;
             this.stats.uploads++;
+            this.textSpent += performance.now() - began;
         }
         rec.used = this.frame;
         return rec;
+    }
+
+    /** A texture of one colour, for the background of a text box (which can be far wider than the stage). */
+    solidTexture(colour) {
+        const gl = this.gl;
+        let tex = this.solids.get(colour);
+        if (tex) return tex;
+        if (this.solids.size >= 64) { // a work that writes another colour every frame
+            const [oldest, old] = this.solids.entries().next().value;
+            gl.deleteTexture(old);
+            this.solids.delete(oldest);
+        }
+        const canvas = this.solidCanvas ??= this.opts.textCanvas ? this.opts.textCanvas() : document.createElement('canvas');
+        canvas.width = canvas.height = 1;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = colour;
+        ctx.fillRect(0, 0, 1, 1);
+        tex = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        this.boundTex = tex;
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        this.solids.set(colour, tex);
+        return tex;
     }
 
     /* -------------------------------------------------------------------- drawing --- */
@@ -344,12 +433,61 @@ export class Renderer {
         gl.uniform4f(U.u_box, item.x, -item.y, w, h);
         gl.uniform2f(U.u_origin, originX, originY);
         gl.uniform1f(U.u_alpha, item.alpha === undefined ? 1 : item.alpha);
-        const fx = item.hsv !== 0 || item.brightness !== 0;
+        const hue = item.hue || 0;
+        const fx = item.hsv !== 0 || item.brightness !== 0 || hue !== 0;
         gl.uniform1i(U.u_fx, fx ? 1 : 0);
         if (fx) {
-            gl.uniformMatrix3fv(U.u_color, false, colorMatrix(item.hsv || 0, this.matrix));
-            gl.uniform1f(U.u_bright, (item.brightness || 0) / 255);
+            let color = colorMatrix(item.hsv || 0, this.matrix);
+            if (hue !== 0) color = times(color, hueMatrix(hue, this.matrixHue), this.matrixBoth); // Entry: the hue first
+            gl.uniformMatrix3fv(U.u_color, false, color);
+            gl.uniform1f(U.u_bright, Math.max(-100, Math.min(100, item.brightness || 0)) / 255);
         }
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        this.stats.draws++;
+    }
+
+    /** The work's screen of pixels: as large as fits the stage, in the middle. */
+    drawScreen(screen) {
+        const gl = this.gl;
+        const { w, h } = screen;
+        if (w > this.maxTexture || h > this.maxTexture) return;
+        const seen = this.screenSeen;
+        if (!this.screenTex || seen.version !== screen.version) {
+            const fresh = !this.screenTex || seen.w !== w || seen.h !== h;
+            if (!this.screenTex) this.screenTex = gl.createTexture();
+            gl.bindTexture(gl.TEXTURE_2D, this.screenTex);
+            this.boundTex = this.screenTex;
+            const bytes = screen.canvas ?? new Uint8Array(screen.pixels.buffer, screen.pixels.byteOffset, w * h * 4);
+            gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+            if (fresh) {
+                gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+            } else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
+            gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+            // shown smaller than it is (a large photograph on a small stage), it would shimmer without these
+            gl.generateMipmap(gl.TEXTURE_2D);
+            seen.version = screen.version;
+            seen.w = w;
+            seen.h = h;
+            this.stats.uploads++;
+        }
+        const U = this.screenU;
+        this.use(this.screenProg);
+        if (this.vao !== this.quadVao) {
+            gl.bindVertexArray(this.quadVao);
+            this.vao = this.quadVao;
+        }
+        if (this.boundTex !== this.screenTex) {
+            gl.bindTexture(gl.TEXTURE_2D, this.screenTex);
+            this.boundTex = this.screenTex;
+        }
+        const k = Math.min(STAGE_W / w, STAGE_H / h);
+        gl.uniform4f(U.u_xf, 1, 0, 0, 1);
+        gl.uniform4f(U.u_box, 0, 0, w * k, h * k);
+        gl.uniform2f(U.u_origin, (w * k) / 2, (h * k) / 2);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
         this.stats.draws++;
     }
@@ -358,9 +496,12 @@ export class Renderer {
         if (!item.visible) return;
         if (item.alpha !== undefined && item.alpha <= 0) return;
         if (item.type === 'textBox') {
+            if (String(item.bgColor)[0] === '#') {
+                const [left, top] = boxCorner(item);
+                this.drawQuad(item, this.solidTexture(item.bgColor), item.width, item.height, -left, -top);
+            }
             const rec = this.textTexture(item);
-            const [ox, oy] = boxOrigin(item);
-            this.drawQuad(item, rec.tex, rec.info.width, rec.info.height, ox + rec.info.pad, oy + rec.info.pad);
+            if (rec) this.drawQuad(item, rec.tex, rec.info.width, rec.info.height, -rec.info.left, -rec.info.top);
             return;
         }
         const picture = item.picture;
@@ -450,14 +591,20 @@ export class Renderer {
         if (this.lost) return;
         const gl = this.gl;
         this.frame++;
+        this.textSpent = 0;
+        this.textWaiting = 0;
         this.stats.draws = 0;
         this.stats.segments = 0;
         this.stats.triangles = 0;
         this.stats.uploads = 0;
         gl.viewport(0, 0, this.canvas.width, this.canvas.height);
-        gl.clearColor(1, 1, 1, 1);
+        const screen = this.vm.screen;
+        const shown = Boolean(screen && screen.w > 0 && (screen.canvas || screen.pixels));
+        if (shown) gl.clearColor(0, 0, 0, 1);
+        else gl.clearColor(1, 1, 1, 1);
         gl.clear(gl.COLOR_BUFFER_BIT);
         this.vao = null;
+        if (shown) this.drawScreen(screen);
         const list = this.vm.displayList;
         for (let i = 0; i < list.length; i++) {
             const item = list[i];

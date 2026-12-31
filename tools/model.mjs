@@ -153,6 +153,43 @@ const prism = (points, d, color, side = color) => {
     for (const o of [0, n]) for (let a = 0, b = n - 1; b - a >= 1; a++, b--) if (b - a >= 2) faces.push({ i: b - a === 2 ? [o + a, o + a + 1, o + b] : [o + a, o + a + 1, o + b - 1, o + b], c: color });
     return convex(v, faces);
 };
+/** a convex outline [[radius, y], ...] (not over the axis) led once round the y axis, in as many pieces as sides; color may be a list: one for each piece */
+const around = (outline, color, sides, fine = outline) => {
+    const c = (k, n) => (Array.isArray(color) && typeof color[0] !== 'number' ? color[Math.floor((k * sides) / n) % color.length] : color);
+    const part = (o, k, n) => {
+        const v = [k, k + 1].flatMap((j) => { const a = (j / n) * Math.PI * 2; return o.map(([r, y]) => [Math.cos(a) * r, y, Math.sin(a) * r]); }), m = o.length;
+        return convex(v, o.map((_, i) => ({ i: [i, (i + 1) % m, m + ((i + 1) % m), m + i], c: c(k, n) }))).s[0];
+    };
+    const s = Array.from({ length: sides }, (_, k) => part(outline, k, sides));
+    s.forEach((p, i) => {
+        p.hi = i ? () => ({ v: [], f: [] }) : once(() => { const v = [], f = []; for (let k = 0; k < FINE; k++) { const q = part(fine, k, FINE); f.push(...q.f.map((x) => ({ ...x, i: x.i.map((j) => j + v.length) }))); v.push(...q.v); } return { v, f }; });
+    });
+    return new Model(s);
+};
+/** a ring (tyre, doughnut, hoop) lying flat, its middle at (0, 0, 0): R to the middle of the tube, r how thick the tube is */
+const torus = (R, r, color, { sides = 12, round = 6 } = {}) => {
+    if (!(r < R)) throw new Error('model.torus(큰 반지름, 굵기, 색): 굵기는 큰 반지름보다 작아야 합니다');
+    const outline = (n) => Array.from({ length: n }, (_, k) => { const a = ((k + 0.5) / n) * Math.PI * 2; return [R + Math.cos(a) * r, Math.sin(a) * r]; });
+    return around(outline(round), color, sides, outline(24));
+};
+/** a pipe, a well, a cup without a bottom: hollow, stands on y = 0 */
+const tube = (r, inner, h, color, { sides = 10 } = {}) => { if (!(inner > 0 && inner < r)) throw new Error('model.tube(바깥 반지름, 안쪽 반지름, 높이, 색)'); return around([[inner, 0], [r, 0], [r, h], [inner, h]], color, sides); };
+const quarter = (r, n, from = 0) => Array.from({ length: n + 1 }, (_, k) => { const a = (k / n) * (Math.PI / 2); return [k === n ? 0 : Math.cos(a) * r, from + Math.sin(a) * r]; });
+/** half a ball on the ground */
+const dome = (r, color, { rings = 3, sides = 10 } = {}) => lathe(quarter(r, rings), color, { sides });
+/** a pill standing on y = 0, h high in all */
+const capsule = (r, h, color, { rings = 2, sides = 8 } = {}) => {
+    if (h < r * 2) throw new Error('model.capsule(반지름, 전체 높이, 색): 높이는 반지름의 두 배보다 작을 수 없습니다');
+    return lathe([...quarter(r, rings).map(([x, y]) => [x, r - y]).reverse(), ...quarter(r, rings, h - r).slice(h - r > r ? 0 : 1)], color, { sides });
+};
+/** four sides that meet in a point: w wide, d deep, h high */
+const pyramid = (w, h, color, { d = w, bottom = color } = {}) => convex([[-w / 2, 0, -d / 2], [w / 2, 0, -d / 2], [w / 2, 0, d / 2], [-w / 2, 0, d / 2], [0, h, 0]],
+    [{ i: [0, 1, 2, 3], c: bottom }, ...[0, 1, 2, 3].map((k) => ({ i: [k, (k + 1) % 4, 4], c: color }))]);
+/** a slope that rises toward +z: w wide, h high, d long */
+const wedge = (w, h, d, color, { side = color } = {}) => convex([[-w / 2, 0, -d / 2], [w / 2, 0, -d / 2], [w / 2, 0, d / 2], [-w / 2, 0, d / 2], [w / 2, h, d / 2], [-w / 2, h, d / 2]],
+    [{ i: [0, 1, 2, 3], c: side }, { i: [0, 1, 4, 5], c: color }, { i: [3, 2, 4, 5], c: side }, { i: [1, 2, 4], c: side }, { i: [0, 3, 5], c: side }]);
+/** stairs that rise toward +z */
+const stairs = (w, h, d, color, { steps = 5, side = color } = {}) => join(...Array.from({ length: steps }, (_, k) => box(w, (h * (k + 1)) / steps, d / steps, { top: color, side }).at(0, 0, (d * (k + 0.5)) / steps - d / 2)));
 const join = (...models) => new Model(models.flat().flatMap((m) => m.s));
 
 /**
@@ -176,7 +213,7 @@ const house = ({ wall = '#f1e3c6', roof = '#c8553d', door = '#7a5230', w = 4, d 
 const car = (color = '#e63946') => join(box(1.7, 0.5, 3.9, color).at(0, 0.3, 0), prism([[-0.95, 0.8], [1.35, 0.8], [0.85, 1.35], [-0.55, 1.35]], 1.45, '#20303f', color).turn(90),
     ...[[-0.8, 1.2], [0.8, 1.2], [-0.8, -1.2], [0.8, -1.2]].map(([x, z]) => cylinder(0.34, 0.24, '#1b1b1f', { sides: 7 }).at(0, -0.12, 0).turn(0, 0, 90).at(x, 0.34, z)));
 
-export const model = { box, lathe, cylinder, cone, sphere, plane, prism, join, actor, tree, rock, house, car, Model };
+export const model = { box, lathe, cylinder, cone, sphere, dome, capsule, torus, tube, pyramid, wedge, stairs, plane, prism, join, actor, tree, rock, house, car, Model };
 
 /** models of a work -> the lists tools/parts/3d.js reads */
 export function packModels(models) {

@@ -38,7 +38,7 @@ export function withCounter(project) {
     const value = (b) => {
         if (!b || typeof b !== 'object') return 0;
         const own = /^func_/.test(b.type) ? CALL : /^(string|boolean)Param_/.test(b.type) ? 0.45 : VALUE[b.type];
-        return (typeof own === 'object' ? own[b.params[1]] : own ?? DEFAULT_VALUE) + b.params.reduce((s, x) => s + value(x), 0);
+        return (typeof own === 'object' ? own[b.params[1]] : own ?? DEFAULT_VALUE) + (b.params ?? []).reduce((s, x) => s + value(x), 0);
     };
     const inner = (list, more) => (list.length ? row(list, more) : list);
     /** more: what a round of the loop costs besides its body */

@@ -9,6 +9,7 @@ import { checkCredit, ROOT } from './credit.mjs';
 import { BUILTINS } from './builtins.mjs';
 import { partIndex } from './parts.mjs';
 import { EXTRAS } from './extras.mjs';
+import { SHAPES, NAMES } from './blocks.mjs';
 
 checkCredit({ quiet: true });
 const more = process.argv.includes('--more');
@@ -18,7 +19,7 @@ const hit = (...texts) => words.every((w) => texts.some((t) => { const s = Strin
 
 const all = [];
 for (const [name, b] of Object.entries(BUILTINS)) all.push({ group: '내장 함수', name, line: `${name}(${b.params})`, about: b.what + (b.kind === 'c' ? '' : b.kind === 'b' ? ' [조건]' : ' [값]') });
-for (const [name, p] of partIndex()) if (p.kind === 'function' && !/^(solid|put|near|corner|clip|paint|setup|limb|point)3$/.test(name)) all.push({ group: `부품 ${p.file.replace('.js', '')} (부르기만 하면 들어감)`, name, line: `${name}(${p.params.join(', ')})`, about: p.about });
+for (const [name, p] of partIndex()) if (p.kind === 'function' && !/^((solid|put|near|corner|clip|paint|setup|limb|point)3|tileTry|tileStep|fpEdge|fpWall|fpWalls|landPass|landRow|landBehind|landPoints|landTree)$/.test(name)) all.push({ group: `부품 ${p.file.replace('.js', '')} (부르기만 하면 들어감)`, name, line: `${name}(${p.params.join(', ')})`, about: p.about });
 for (const [name, [line, about]] of Object.entries(EXTRAS)) all.push({ group: '효과와 말 상자 (부르기만 하면 들어감)', name, line, about });
 const list = path.join(ROOT, 'tools/sfx/list.json');
 if (fs.existsSync(list)) for (const [name, [seconds, about]] of Object.entries(JSON.parse(fs.readFileSync(list, 'utf8')))) all.push({ group: "소리 (main.js 에 적기만 하면 들어감)", name, line: `sound('${name}')`, about: `${about}, ${seconds}초` });
@@ -35,11 +36,20 @@ const exported = (file, group, pattern, skip = /^_/) => {
 };
 exported('kit.mjs', 'work.mjs (tools/kit.mjs)', /^export (?:async )?function (\w+)\((.*?)\) \{/, /^(encodePng|pngSize)$/);
 exported('kit.mjs', '그림: pic.… (work.mjs)', /^ {4}(\w+): \((.*?)\) => /);
+for (const f of ['letters.mjs', 'rooms.mjs', 'land.mjs']) exported(f, 'work.mjs (tools/kit.mjs)', /^export (?:async )?function (\w+)\((.*?)\) \{/);
 exported('views.mjs', '3D 모델을 그림으로 (work.mjs)', /^export (?:function|const) (views|noise3)(?: = )?\((.*?)\) (?:=> |\{)/);
-exported('model.mjs', '3D 모델: model.… (work.mjs의 models)', /^const (box|lathe|cylinder|cone|sphere|plane|prism|join|actor|tree|rock|house|car) = \((.*?)\) =>/);
+exported('model.mjs', '3D 모델: model.… (work.mjs의 models)', /^const (box|lathe|cylinder|cone|sphere|dome|capsule|torus|tube|pyramid|wedge|stairs|plane|prism|join|actor|tree|rock|house|car) = \((.*?)\) =>/);
 exported('model.mjs', '3D 모델의 메서드', /^ {4}(at|turn|scale|paint|glow|skin|rough|shine)\((.*?)\) \{/);
 exported('run.mjs', '시험: t.… (test.mjs)', /^ {4}(\w+)\((.*?)\) \{/, /^(constructor|begin|summary|look|back|play|if|for|_)/);
 exported('steps.js', '시험: t.… (test.mjs)', /^ {4}(\w+)\((.*?)\) \{/, /^(if|for|_)/);
+// the blocks of Entry that have no name here: block('type', …), with what each place takes
+const BY_WORDS = /^(_if|if_else|repeat_|stop_repeat|continue_repeat|wait_|boolean_|calc_|combine_something|get_(variable|table_fields|pictures|sounds)|(set|change)_variable|.*_list$|.*_func_|when_(run|some|object_click|message|scene|clone)|mouse_click|(number|angle|color|text)$|True|False)/;
+if (words.length) for (const [type, s] of Object.entries(SHAPES)) {
+    if (NAMES.has(type) || BY_WORDS.test(type)) continue;
+    const say = { v: '값', c: '조건', V: '변수', L: '리스트', M: '신호', S: '장면', T: '테이블', O: '오브젝트', N: '소리' }, places = [...s.places].map((k, i) => [k, s.choices[i]]).filter(([k]) => k !== '-');
+    const told = places.map(([k, c], i) => (c ? `자리 ${i + 1}: ${c.slice(0, 14).map((o) => `'${o[1]}' ${o[0]}`).join(', ')}${c.length > 14 ? ' …' : ''}` : '')).filter(Boolean).join(' · ');
+    all.push({ group: '이름 없는 블록 (docs/10)', name: type, line: s.kind === 'h' ? `on('block:${type}', …)` : `block('${type}'${places.map(([k, c]) => ', ' + (say[k] ?? (c ? `'${c[0][1]}'` : '글자'))).join('')})`, about: s.text.replace(/%(\d+)/g, '□') + (told ? ' [' + told + ']' : '') });
+}
 
 let found = words.length ? all.filter((x) => hit(x.name, x.about, x.group)) : all;
 // the name of something: that, and what is named like it (not every text with these letters in it)

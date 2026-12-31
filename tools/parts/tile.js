@@ -58,3 +58,72 @@ function tileMoveY(px, py, hw, hh, dy) {
     TILE_HIT = hit;
     return goal;
 }
+let TILE_WAY = [];      // from every square: 1000 * (which search) + steps to the goal + 1
+let tileRun = 0;
+let tileLine = [];
+let TILE_GOX = 0;       // tileNext: the point to go to
+let TILE_GOY = 0;
+// 길 찾기: 모든 칸에서 (tx, ty)까지 몇 칸인지 셈해 둠. 목표의 칸이 바뀔 때만 부름 (칸 하나에 0.05 ms쯤). most: 몇 칸까지
+function tileSeek(tx, ty, most = 60) {
+    let first = (STAGE - 1) * TILE_ROWS * TILE_COLS;
+    let last = first + TILE_ROWS * TILE_COLS;
+    if (TILE_WAY.length == 0) {
+        for (const _ of rep(TILES.length)) { TILE_WAY.push(0); }
+    }
+    tileRun += 1000;
+    let run = tileRun;
+    tileLine = [];
+    let c = idiv(tx, TILE_SIZE);
+    let r = idiv(ty, TILE_SIZE);
+    if (c < 0 || c >= TILE_COLS || r < 0 || r >= TILE_ROWS) { return; }
+    let at = first + r * TILE_COLS + c + 1;
+    TILE_WAY[at] = run + 1;
+    tileLine.push(at);
+    let head = 1;
+    let far = run + most;
+    while (head <= tileLine.length) {
+        at = tileLine[head];
+        head += 1;
+        let steps = TILE_WAY[at] + 1;
+        if (steps > far) { break; }
+        if (mod(at, TILE_COLS) != 0) { tileTry(at + 1, steps, run); }
+        if (mod(at, TILE_COLS) != 1) { tileTry(at - 1, steps, run); }
+        if (at + TILE_COLS <= last) { tileTry(at + TILE_COLS, steps, run); }
+        if (at - TILE_COLS > first) { tileTry(at - TILE_COLS, steps, run); }
+    }
+}
+function tileTry(n, steps, run) {
+    if (TILE_WAY[n] < run) {
+        if (TILE_SOLID[TILES[n] + 1] == 0) {
+            TILE_WAY[n] = steps;
+            tileLine.push(n);
+        }
+    }
+}
+// (px, py)에서 tileSeek의 목표로 가려면 지금 향할 점을 TILE_GOX, TILE_GOY에. 남은 칸 수를 돌려줌 (0: 같은 칸, -1: 길이 없음)
+function tileNext(px, py) {
+    let c = idiv(px, TILE_SIZE);
+    let r = idiv(py, TILE_SIZE);
+    TILE_GOX = px;
+    TILE_GOY = py;
+    if (TILE_WAY.length == 0 || c < 0 || c >= TILE_COLS || r < 0 || r >= TILE_ROWS) { return -1; }
+    let at = ((STAGE - 1) * TILE_ROWS + r) * TILE_COLS + c + 1;
+    let now = TILE_WAY[at];
+    if (now < tileRun) { return -1; }
+    let want = now - 1;
+    let gc = c;
+    let gr = r;
+    if (want > tileRun) {
+        if (tileStep(c + 1, r) == want) { gc += 1; }
+        else if (tileStep(c - 1, r) == want) { gc -= 1; }
+        else if (tileStep(c, r + 1) == want) { gr += 1; }
+        else { gr -= 1; }
+    }
+    TILE_GOX = (gc + 0.5) * TILE_SIZE;
+    TILE_GOY = (gr + 0.5) * TILE_SIZE;
+    return want - tileRun;
+}
+function tileStep(c, r) {
+    if (c < 0 || c >= TILE_COLS || r < 0 || r >= TILE_ROWS) { return -1; }
+    return TILE_WAY[((STAGE - 1) * TILE_ROWS + r) * TILE_COLS + c + 1];
+}

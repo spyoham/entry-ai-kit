@@ -52,9 +52,6 @@ function trunc(v) {
     if (v < 0) { r = Math.ceil(v); }
     return r;
 }
-function log10(v) {
-    return Math.log(v) * 0.4342944819032518;
-}
 function log2(v) {
     return Math.log(v) * 1.4426950408889634;
 }
@@ -163,4 +160,50 @@ function comma(n) {
     s = str(left, s);
     if (n <= -1) { s = str('-', s); }
     return s;
+}
+// 큰 수를 한국어로 읽기 쉽게: 123456789 → 1억 2345만 (큰 두 자리만. 키우기 게임의 점수)
+function big(n) {
+    let head = Math.floor(n);
+    let low = 0;
+    let k = 0;
+    while (head >= 10000 && k < 8) {
+        low = mod(head, 10000);
+        head = idiv(head, 10000);
+        k += 1;
+    }
+    if (k == 0) { return head; }
+    let text = `${head}${charAt('만억조경해자양구', k)}`;
+    if (low > 0) {
+        text = `${text} ${low}`;
+        if (k > 1) { text = `${text}${charAt('만억조경해자양구', k - 1)}`; }
+    }
+    return text;
+}
+// 최대공약수
+function gcd(a, b) {
+    let m = Math.abs(a);
+    let n = Math.abs(b);
+    while (n > 0) {
+        let r = mod(m, n);
+        m = n;
+        n = r;
+    }
+    return m;
+}
+// 최소공배수
+function lcm(a, b) { return a == 0 || b == 0 ? 0 : Math.abs(a / gcd(a, b) * b); }
+// 소수면 1
+function isPrime(n) {
+    if (n < 2 || n != Math.floor(n)) { return 0; }
+    if (n < 4) { return 1; }
+    if (mod(n, 2) == 0 || mod(n, 3) == 0) { return 0; }
+    for (let i = 5; i * i <= n; i += 6) {
+        if (mod(n, i) == 0 || mod(n, i + 2) == 0) { return 0; }
+    }
+    return 1;
+}
+// n제곱근: root(27, 3) → 3
+function root(v, n) {
+    if (v < 0 && mod(n, 2) == 1) { return 0 - Math.pow(0 - v, 1 / n); }
+    return Math.pow(v, 1 / n);
 }

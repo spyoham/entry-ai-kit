@@ -218,14 +218,14 @@ export class Overlay {
         }
     }
 
+    /* ---------------------------------------------------------------------- ask --- */
+
     /** what lies over the stage now: [{ of (id), ask, box: [left, bottom, right, top] }] */
     get covers() {
         const out = this.bubbles.filter((b) => b.on && b.box).map((b) => ({ of: b.of, ask: b.mode === 'ask', box: b.box }));
         if (this.askBox) out.push({ of: null, ask: true, box: [-229, -112, 230, -72] });
         return out;
     }
-
-    /* ---------------------------------------------------------------------- ask --- */
 
     showAsk(focus = true) {
         if (this.askBox) this.hideAsk();

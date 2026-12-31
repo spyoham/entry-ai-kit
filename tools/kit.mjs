@@ -66,8 +66,8 @@ function filled(w, h, markup) {
 
 /** Pictures. Every one takes a last { name } (the name `costume('name')` finds it by). */
 export const pic = {
-    /** a PNG file of the work's folder */
-    file: (file, { name } = {}) => ({ name: name ?? String(file).replace(/^.*[\\/]/, '').replace(/\.png$/i, ''), file }),
+    /** a picture file (png, jpg, svg) of the work's folder */
+    file: (file, { name, w, h } = {}) => ({ name: name ?? String(file).replace(/^.*[\\/]/, '').replace(/\.(png|jpe?g|svg|gif|bmp)$/i, ''), file, ...(w && h ? { w, h } : {}) }),
     /** one transparent pixel: for an object that only draws with the pen */
     blank: ({ name = 'blank' } = {}) => ({ name, buf: encodePng(1, 1, new Uint8Array(4)), w: 1, h: 1, density: 1 }),
     /**
@@ -167,10 +167,11 @@ export const sound = (file, { name, duration } = {}) => ({ name: name ?? String(
 /**
  * An object with pictures. x, y: stage coordinates (the middle is 0, 0; x -240..240, y -135..135, y grows upward).
  * scale 1 shows the picture at its pixel size. rotateMethod: 'free' | 'vertical' (flips left / right) | 'none'.
+ * selected: which picture is seen first (from 1); lock: cannot be moved in the editor. entity: values as Entry keeps them, over all the others (tools/import.mjs).
  */
 export function sprite(id, { name = id, pictures = [pic.blank()], sounds = [], x = 0, y = 0, scale = 1, scaleX = scale, scaleY = scale,
-    rotation = 0, direction = 90, visible = true, scene = null, rotateMethod = 'free' } = {}) {
-    return { kind: 'sprite', id, name, pictures, sounds, scene, rotateMethod, entity: { x, y, scaleX, scaleY, rotation, direction, visible } };
+    rotation = 0, direction = 90, visible = true, scene = null, rotateMethod = 'free', selected = 1, lock = false, entity = {} } = {}) {
+    return { kind: 'sprite', id, name, pictures, sounds, scene, rotateMethod, selected, lock, entity: { x, y, scaleX, scaleY, rotation, direction, visible, ...entity } };
 }
 
 /**
@@ -347,13 +348,13 @@ const wide = (text, fontSize) => Math.max(...String(text).split('\n').map((l) =>
  * plate: a plate behind it for a text that is always seen: its width, or { width, height, color, … } (as pic.panel), or true (as wide as the text).
  */
 export function textBox(id, { name = id, text = '', x = 0, y = 0, width = 200, height = 30, fontSize = 20, color = '#000000', bgColor = 'transparent',
-    align = 'center', lineBreak = false, bold = false, italic = false, font = 'Nanum Gothic', visible = true, scene = null, plate = null } = {}) {
-    if (text === '') text = ' ';          // (Entry shows the name of the object when there is no text)
+    align = 'center', lineBreak = false, bold = false, italic = false, underLine = false, strike = false, font = 'Nanum Gothic', visible = true, scene = null, plate = null, sounds = [], rotateMethod = 'free', lock = false, entity = null } = {}) {
+    if (text === '' && !entity) text = ' ';          // (Entry shows the name of the object when there is no text)
     if (!(align in ALIGN)) throw new Error(`textBox ${id}: align is 'left', 'center' or 'right'`);
     const box = {
-        kind: 'textBox', id, name, text, scene, rotateMethod: 'free', pictures: [], sounds: [],
+        kind: 'textBox', id, name, text, scene, rotateMethod, lock, pictures: [], sounds,
         entity: { x, y, scaleX: 1, scaleY: 1, rotation: 0, direction: 90, colour: color, bgColor, font: `${bold ? 'bold ' : ''}${italic ? 'italic ' : ''}${fontSize}px ${font}`,
-            textAlign: ALIGN[align], lineBreak, bold, italic, underLine: false, strike: false, fontSize, width, height, visible },
+            textAlign: ALIGN[align], lineBreak, bold, italic, underLine, strike, fontSize, width, height, visible, ...entity },
     };
     if (!plate) return box;
     if (!visible) throw new Error(`textBox '${id}': plate 는 늘 보이는 글에 붙습니다. 나타났다 사라지는 글의 판은 pic.panel 을 그림으로 가진 sprite 로 따로 둡니다`);
@@ -394,6 +395,10 @@ export const readyNames = () => [...Object.keys(JSON.parse(fs.readFileSync(path.
 export const drums = () => Object.entries(DRUMS).map(([name, duration]) => ({ name, file: path.join(SFX, 'notes', name + '.mp3'), duration }));
 
 /* ------------------------------------------------------------ tile maps --- */
+
+export { letters } from './letters.mjs';
+export { rooms } from './rooms.mjs';
+export { land } from './land.mjs';
 
 const LOOK = { '#': { color: '#8a5a3b', top: '#5fb04a', solid: true } };
 /**

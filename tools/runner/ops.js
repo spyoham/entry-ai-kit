@@ -5,7 +5,14 @@
 import { STOP, Entity, PenLayer, MAX_CLONES } from './runtime.js';
 import { hex2rgb, isNumber, madeValue } from './helpers.js';
 import * as C from './collide.js';
+import { keepFirstFont } from './text.js';
 import { makeTableOps } from './table.js';
+import { makeExpansion } from './expansion.js';
+import { makeExpansionNow } from './expansionnow.js';
+import { HATS } from './compiler.js';
+
+/** What Entry's block counter leaves out: the plain values. */
+const UNCOUNTED = new Set(['number', 'angle', 'True', 'False', 'text', 'ai_True', 'boolean_shell']);
 
 const FLOAT_RE = /\d+\.{1}\d+$/;
 
@@ -99,6 +106,29 @@ export function makeOps(vm) {
             throw new Error('한 프레임이 끝나지 않습니다 (기다리지 않는 반복이 너무 오래 돕니다)');
         }
     };
+    /** Around the loops of the functions named for the graphics card (gpu.js): whether it has done them, what it has
+        added up, what it has given a variable last (or else what that held), and the loop's end. The I is for the types of wasm.js: whole numbers. */
+    O.gpu = (id, ...args) => vm.gpu.enter(id, args);
+    O.gpuBack = O.gpuBackI = (k) => vm.gpu.sums[k];
+    O.gpuLast = O.gpuLastI = (k, old) => vm.gpu.lasts[k] ?? old;
+    O.gpuEnd = (id) => vm.gpu.end(id);
+    /** The functions that keep the work's values (save.js): the call that waits until they are written, and the one that does not. */
+    O.saveWait = function* () {
+        let done = false;
+        vm.saves.write(vm).then(() => { done = true; });
+        do yield; while (!done);
+    };
+    O.save = () => { vm.saves.write(vm); };
+    /**
+     * The clock behind "say for some seconds" and "play and wait". Entry looks at it after the scripts of a
+     * frame, so what waits for it goes on in the frame after that one (the block that only waits has another
+     * clock). wait.over: somebody ended the waiting.
+     */
+    const engineWait = function* (ms, wait = null) {
+        const end = vm.now() + (ms > 0 ? ms : 0);
+        if (vm.tessvm) { do { yield; } while (!wait?.over && vm.now() < end); return; }
+        for (let due = false; !due && !wait?.over;) { due = vm.now() >= end; yield; }
+    };
     O.wait = function* (sec) {
         const end = vm.now() + (60 / vm.fps) * sec * 1000;
         yield;
@@ -157,21 +187,33 @@ export function makeOps(vm) {
         e.dialog = null;
         removeItem(displayOf(e), e);
     }
+    const cut = (v) => Math.round(v * 100) / 100;
     O.createClone = (e, which) => {
         const target = which === 'self' ? e.target : vm.targetById.get(which);
         if (!target) return;
         if (target.clones.length > MAX_CLONES) { (vm.tooManyClones ??= new Set()).add(target.id); return; }
         const src = which === 'self' ? e : target.entity;
         const c = new Entity(target, true);
-        c.x = src.x; c.y = src.y; c.regX = src.regX; c.regY = src.regY;
         c.scaleX = src.scaleX; c.scaleY = src.scaleY;
-        c.scaleOriginX = src.scaleX; c.scaleOriginY = src.scaleY;     // (resetSize of a clone: as it was when cloned)
-        c.rotation = src.rotation; c.direction = src.direction;
-        c.width = src.width; c.height = src.height; c.visible = src.visible; c.flip = src.flip;
-        c.picture = src.picture; c.hsv = src.hsv; c.brightness = src.brightness; c.alpha = src.alpha;
-        c.text = src.text; c.colour = src.colour; c.bgColor = src.bgColor; c.fontSize = src.fontSize;
+        if (vm.tessvm) {
+            c.x = src.x; c.y = src.y; c.regX = src.regX; c.regY = src.regY;
+            c.rotation = src.rotation; c.direction = src.direction; c.width = src.width; c.height = src.height;
+            c.scaleOriginX = src.scaleOriginX; c.scaleOriginY = src.scaleOriginY;
+        } else {
+            // Entry writes the object down as in a work's file and reads that: all but the scale with two decimals,
+            // and the size it has now is the clone's first one (what "back to the first size" gives)
+            c.x = cut(src.x); c.y = cut(src.y); c.regX = cut(src.regX); c.regY = cut(src.regY);
+            c.setRotation(cut(src.rotation)); c.setDirection(cut(src.direction), true); c.width = cut(src.width); c.height = cut(src.height);
+            c.scaleOriginX = src.scaleX; c.scaleOriginY = src.scaleY;
+        }
+        c.visible = src.visible; c.flip = src.flip;
+        c.picture = src.picture; c.hsv = src.hsv; c.hue = src.hue; c.brightness = src.brightness; c.alpha = src.alpha;
+        c.text = src.text || src.type !== 'textBox' || vm.tessvm ? src.text : target.firstText; c.colour = src.colour; c.bgColor = src.bgColor; c.fontSize = src.fontSize;
         c.fontFamily = src.fontFamily; c.fontBold = src.fontBold; c.fontItalic = src.fontItalic;
+        c.firstFontStill = !vm.tessvm && src.fontSize === 20 && src.fontFamily === 'Nanum Gothic' && !src.fontBold && !src.fontItalic;
         c.underLine = src.underLine; c.strike = src.strike; c.textAlign = src.textAlign; c.lineBreak = src.lineBreak;
+        // (a text box without line breaks is measured anew: as wide as the other, not rounded)
+        if (!vm.tessvm && c.type === 'textBox' && !c.lineBreak) { c.width = src.width; if (c.text !== src.text) textChanged(c); }
         vm.raiseOn(c, 'clone');
         const v = src.v;
         const copy = new Array(v.length);
@@ -183,9 +225,10 @@ export function makeOps(vm) {
         c.v = copy;
         target.clones.push(c);
         const list = displayOf(src);
-        let index = list.indexOf(src) - layerCount(src) - src.stamps.length;
-        if (index < 0) index = 0;
-        list.splice(index, 0, c);
+        // Entry puts the clone below the object's pen, fill and stamps, which it takes to lie right under the object. When
+        // the object went to the back without them there is no such place, and the clone comes to lie over everything.
+        const index = list.indexOf(src) - layerCount(src) - src.stamps.length;
+        list.splice(index < 0 ? list.length : index, 0, c);
         if (src.brush) {
             const b = src.brush;
             c.brush = { r: b.r, g: b.g, b: b.b, opacity: b.opacity, thickness: b.thickness, stop: b.stop, has: false, x: 0, y: 0, last: -1 };
@@ -237,7 +280,7 @@ export function makeOps(vm) {
             if (at >= 0) list[at] = e;
             target.entity = e;
             vm.mains[target.index] = e;
-            host.measureText?.(e);
+            host.measureText?.(e, vm.tessvm || target.fontApart);
         }
         if (vm.askToken) { vm.askToken = null; host.hideAsk?.(); }
     }
@@ -266,7 +309,33 @@ export function makeOps(vm) {
         const m = vm.monitorById.get(id);
         if (m && m.visible !== visible) { m.visible = visible; vm.monitorVersion++; }
     };
-    O.cloud = (id) => { host.cloudChanged?.(id); };
+    /* Real-time variables and lists (see cloud.js). A write as Entry does it gives the thread a job to wait for. */
+    const cloud = vm.cloud;
+    O.rtSet = (i, v, raf, now) => cloud.set(i, v, raf, now);
+    O.rtAdd = (i, v) => { cloud.append(i, v); };
+    O.rtAddWait = (i, v, raf) => cloud.appendWait(i, v, raf);
+    O.rtDel = function* (i, at, raf) { const job = cloud.remove(i, at, raf); if (job) yield job; };
+    O.rtIns = function* (i, at, v, raf) { const job = cloud.insert(i, at, v, raf); if (job) yield job; };
+    O.rtPut = (i, v) => { cloud.put(i, v); };
+    O.rtPutAt = function* (i, at, v, raf) { const job = cloud.replace(i, at, v, raf); if (job) yield job; };
+    // as tessvm does them: at once
+    O.rtAddNow = (i, v) => { cloud.add(i, v); };
+    O.rtDelNow = (i, at) => { cloud.removeNow(i, at); };
+    O.rtInsNow = (i, at, v) => { cloud.insertNow(i, at, v); };
+    O.rtPutAtNow = (i, at, v) => { cloud.replaceNow(i, at, v); };
+    /*
+     * Calls of a function that can hold such a write. Entry runs the rest of the function from an
+     * animation frame once the write is done; when the function ends there, its caller goes on in
+     * the next frame (a script) or from the next animation frame (another function).
+     * backL, backLF: the call is the last block of a loop's round; true: no frame break is due.
+     */
+    const RAF = vm.RAF;
+    O.backS = function* (g) { yield* g; if (vm.raf) yield; };
+    O.backF = function* (g) { yield* g; if (vm.raf) yield RAF; };
+    O.backSV = function* (g) { const v = yield* g; if (vm.raf) yield; return v; };
+    O.backFV = function* (g) { const v = yield* g; if (vm.raf) yield RAF; return v; };
+    O.backL = function* (g) { yield* g; if (!vm.raf) return false; yield; return true; };
+    O.backLF = function* (g) { yield* g; if (!vm.raf) return false; yield RAF; return true; };
     O.ask = function* (e, message) {
         if (!message) throw new Error('message can not be empty');
         const previous = vm.askOwner;
@@ -365,6 +434,23 @@ export function makeOps(vm) {
         while (n !== 0) { e.setDirection(e.direction + d); n--; yield; }
     };
     O.setRotation = (e, v) => e.setRotation(v);
+    /* blocks of older Entry versions */
+    O.oldTrueOrFalse = () => { throw new TypeError("Cannot read properties of undefined (reading '0')"); };
+    O.seeDirectionOld = (e, id) => {
+        const p = vm.targetById.get(id)?.entity;
+        if (!p) throw new TypeError("Cannot read properties of undefined (reading 'getX')"); // Entry stops the work too
+        const dx = p.x - e.x;
+        const dy = p.y - e.y;
+        e.setRotation((Math.atan(dy / dx) / Math.PI) * 180 + (dx >= 0 ? 90 : 270));
+    };
+    O.seeAngleDirectionOld = (e, v) => { e.setRotation(e.rotation + v - (e.direction + e.rotation)); };
+    // "turn by … in … seconds" of older Entry versions, which takes the angle for the seconds as
+    // well: so many degrees in as many seconds (and for ever when the angle is negative).
+    O.rotateByAngleTimeOld = function* (e, seconds, angle) {
+        let n = Math.floor(seconds * fps());
+        const d = angle / n;
+        while (n !== 0) { e.setRotation(e.rotation + d); n--; yield; }
+    };
     O.setDirection = (e, v) => e.setDirection(v);
     O.seeAngleObject = (e, id) => {
         if (e.target.id === id) return;
@@ -382,10 +468,8 @@ export function makeOps(vm) {
     O.bounceWall = (e) => {
         const free = e.target.rotateMethod === 'free';
         let angle;
-        if (free) {
-            angle = (e.rotation + e.direction) % 360;
-            if (angle < 0) angle += 360;
-        } else angle = e.direction;
+        if (free) angle = e.target.wrap(e.rotation + e.direction);
+        else angle = e.direction;
         const check = (wall, flag, turn) => {
             const skip = e.collision === flag;
             let hit = C.touchesWall(e, wall, 0);
@@ -416,19 +500,22 @@ export function makeOps(vm) {
     O.setVisible = (e, visible) => { e.visible = visible; };
     O.dialog = (e, message, mode) => { e.dialog = { text: dialogText(message), mode: mode === 'think' ? 'think' : 'speak' }; };
     O.dialogTime = function* (e, message, sec, mode) {
-        const dialog = { text: dialogText(message), mode: mode === 'think' ? 'think' : 'speak' };
-        e.dialog = dialog;
-        const end = vm.now() + sec * 1000;
-        do { yield; } while (vm.now() < end);
-        if (e.dialog) e.dialog = null;
+        const wait = { over: false };
+        O.dialog(e, message, mode);
+        e.dialogWait = wait;
+        yield* engineWait(sec * 1000, wait);
+        if (e.dialog) e.dialog = e.dialogWait = null;
     };
-    O.removeDialog = (e) => { e.dialog = null; };
+    // taking the bubble away also ends the waiting of the script that showed it for some seconds
+    O.removeDialog = (e) => { if (e.dialogWait) e.dialogWait.over = true; e.dialog = null; };
     O.setPicture = (e, value) => {
         if (e.type !== 'sprite') return;
         e.setImage(e.target.getPicture(value));
     };
+    // (kit) Entry's own words for it say nothing: a text box has no effects and no pictures, the work stops there
+    const none = (e, what) => { if (e.type === 'textBox') throw new Error(`글상자에는 ${what} 없습니다 (엔트리에서는 여기서 작품이 멈춤)`); };
     O.nextPicture = (e, which) => {
-        if (e.type !== 'sprite') return;
+        none(e, '다음 모양이');
         const pictures = e.target.pictures;
         const n = pictures.length;
         if (!n) return;
@@ -436,17 +523,17 @@ export function makeOps(vm) {
         if (which !== 'prev') e.setImage(pictures[index === n - 1 ? 0 : index + 1]);
         else e.setImage(pictures[index === 0 ? n - 1 : index - 1] ?? pictures[n - 1]);
     };
-    const applyEffect = (e) => {
-        e.brightness = clamp(e.brightness, -100, 100);
-        e.alpha = clamp(e.alpha, 0, 1);
-    };
+    // (the transparency is kept between its limits, the brightness goes on beyond them: only what is drawn has a limit)
+    const applyEffect = (e) => { e.alpha = clamp(e.alpha, 0, 1); };
     O.addEffect = (e, effect, v) => {
+        none(e, '효과가');
         if (effect === 'color') e.hsv = v + e.hsv;
         else if (effect === 'brightness') e.brightness = v + e.brightness;
         else if (effect === 'transparency') e.alpha -= v / 100;
         applyEffect(e);
     };
     O.setEffect = (e, effect, v) => {
+        none(e, '효과가');
         if (effect === 'color') e.hsv = v;
         else if (effect === 'brightness') e.brightness = v;
         else if (effect === 'transparency') e.alpha = 1 - v / 100;
@@ -455,8 +542,20 @@ export function makeOps(vm) {
     O.resetEffects = (e) => {
         if (e.type !== 'sprite') return;
         e.hsv = 0;
+        e.hue = 0;
         e.brightness = 0;
         e.alpha = 1;
+    };
+    // The effect blocks of older Entry versions, two that set and two that add. Their colour is a turn of the hue
+    // in degrees (the newer blocks' is another filter); two of them know "opacity", how opaque the object is, two "transparency".
+    O.oldEffect = (e, block, effect, v) => {
+        const set = block === 'set_effect' || block === 'set_entity_effect';
+        const opaque = block === 'set_effect' || block === 'set_effect_volume';
+        if (effect === 'color') e.hue = set ? v : v + e.hue;
+        else if (effect === 'brightness') e.brightness = set ? v : v + e.brightness;
+        else if (effect === 'opacity' && opaque) e.alpha = set ? v / 100 : e.alpha + v / 100;
+        else if (effect === 'transparency' && !opaque) e.alpha = set ? 1 - v / 100 : e.alpha - v / 100;
+        applyEffect(e);
     };
     O.getSize = (e) => e.getSize();
     O.setSize = (e, v) => e.setSize(v);
@@ -472,15 +571,10 @@ export function makeOps(vm) {
         if (Math.abs(p.sum) < 0.01 && Math.abs(p.by - 1) > 0.03) (vm.drifted ??= new Map()).set(e.target.id, { by: p.by, wide: dimension === 'WIDTH' });
     };
     O.resetSize = (e) => { e.scaleX = e.scaleOriginX; e.scaleY = e.scaleOriginY; e.pulled = null; };
-    O.setScalePercent = (e, v) => {
-        const s = Math.max(v, 1) / 100;
-        e.scaleX = (e.scaleX < 0 ? -1 : 1) * Math.abs(e.scaleOriginX) * s;
-        e.scaleY = (e.scaleY < 0 ? -1 : 1) * Math.abs(e.scaleOriginY) * s;
-    };
-    O.changeScalePercent = (e, v) => {
-        const now = e.scaleOriginX ? Math.abs(e.scaleX / e.scaleOriginX) * 100 : 100;
-        O.setScalePercent(e, now + v);
-    };
+    // two blocks of older Entry versions: so many percent of the size the object had at the start (a clone too), and so
+    // many percent more than now. Neither has a least size, and a number below 0 turns the picture over.
+    O.setScalePercent = (e, v) => { e.scaleX = (v / 100) * e.target.entity.scaleOriginX; e.scaleY = (v / 100) * e.target.entity.scaleOriginY; };
+    O.changeScalePercent = (e, v) => { const s = (v + 100) / 100; e.scaleX *= s; e.scaleY *= s; };
     O.flip = (e, axis) => {
         if (axis === 'y') e.scaleY = -e.scaleY;
         else e.scaleX = -e.scaleX;
@@ -509,27 +603,30 @@ export function makeOps(vm) {
             case 'BACK': target = 0; break;
             default: return;
         }
-        if (target === current) return;
+        // (-1: one step back over its own pen and stamps when nothing else is below. Entry does not move it then)
+        if (target === current || target === -1) return;
         list.splice(current, 1);
         list.splice(clamp(target, 0, list.length), 0, e);
     };
 
     /* --------------------------------------------------------------- text boxes --- */
 
-    const textChanged = (e) => { e.textVersion++; host.measureText?.(e); };
-    O.setText = (e, text) => { e.text = String(rounded(text)); textChanged(e); };
-    O.appendText = (e, text) => { e.text = `${e.text}${rounded(text)}`; textChanged(e); };
-    O.prependText = (e, text) => { e.text = `${rounded(text)}${e.text}`; textChanged(e); };
+    const textChanged = (e, font = false) => { e.textVersion++; if (font) e.firstFontStill = false; host.measureText?.(e, font); };
+    // (a text box shows every decimal; only what is said in a bubble is rounded to 3)
+    O.setText = (e, text) => { e.text = String(text); textChanged(e); };
+    O.appendText = (e, text) => { e.text = `${e.text}${text}`; textChanged(e); };
+    O.prependText = (e, text) => { e.text = `${text}${e.text}`; textChanged(e); };
     O.textEffect = (e, effect, mode) => {
         const on = mode === 'on';
+        if (effect === 'fontItalic' || effect === 'fontBold') keepFirstFont(e);
         if (effect === 'strike') e.strike = on;
         else if (effect === 'underLine') e.underLine = on;
         else if (effect === 'fontItalic') e.fontItalic = on;
         else if (effect === 'fontBold') e.fontBold = on;
-        textChanged(e);
+        textChanged(e, effect === 'fontItalic' || effect === 'fontBold');
     };
-    O.textFont = (e, family) => { e.fontFamily = String(family); textChanged(e); };
-    const colorText = (c) => (c && c[0] !== '#' && /^[0-9a-f]{3,8}$/i.test(c) ? `#${c}` : c);
+    O.textFont = (e, family) => { keepFirstFont(e); e.fontFamily = String(family); textChanged(e, true); };
+    const colorText = (c) => (c[0] === '#' || (vm.tessvm && !/^[0-9a-f]{3,8}$/i.test(c)) ? c : `#${c}`);
     O.textColor = (e, c) => { e.colour = colorText(c); textChanged(e); };
     O.textBgColor = (e, c) => { e.bgColor = colorText(c); textChanged(e); };
     O.readText = (e, id) => {
@@ -544,8 +641,11 @@ export function makeOps(vm) {
         const end = vm.now() + ms;
         return function* () { do { yield; } while (vm.now() < end); };
     };
+    /** A mistake in a slot nobody waits for (compiler.js, slotsOf): not said, and the script goes on. */
+    O.dropped = (err) => { if (!(err instanceof Error)) throw err; };
     O.playSound = (e, id, from, seconds) => {
         const s = soundOf(e, id);
+        if (s && seconds === Infinity) throw new TypeError("Failed to execute 'start' on 'AudioBufferSourceNode': The provided double value is non-finite."); // (as the browser says to Entry)
         if (s) host.playSound?.(s, { owner: e, start: 0, duration: seconds > 0 ? seconds : 0 });
     };
     O.playSoundRange = (e, id, a, b) => {
@@ -554,11 +654,31 @@ export function makeOps(vm) {
         const start = Math.max(Math.min(a, b), 0);
         host.playSound?.(s, { owner: e, start, duration: Math.max(Math.max(a, b) - start, 0) });
     };
-    O.playSoundWait = function* (e, id, from, seconds) {
+    // seconds: null for the whole sound. Otherwise it is cut off when they have passed (a faster sound gets further in them).
+    O.playSoundWait = function* (e, id, seconds) {
         const s = soundOf(e, id);
         if (!s) { yield; return; }
-        host.playSound?.(s, { owner: e, start: 0, duration: seconds > 0 ? seconds : 0 });
-        yield* durationMs(seconds > 0 ? seconds * 1000 : Math.floor((s.duration * 1000) / vm.speed))();
+        if (seconds === null) host.playSound?.(s, { owner: e, start: 0, duration: 0 });
+        else if (seconds > 0) host.playSound?.(s, { owner: e, start: 0, duration: seconds * vm.speed });
+        yield* engineWait(seconds === null ? Math.floor((s.duration * 1000) / vm.speed) : seconds * 1000);
+    };
+    // The sound blocks of older Entry versions. seconds: null for the whole sound. A time that is
+    // not above 0 stops the sound as soon as it starts; "play and wait" with no such sound waits
+    // for ever, as in Entry.
+    O.playSoundOld = (e, id, seconds) => {
+        const s = soundOf(e, id);
+        if (s && seconds > 0) host.playSound?.(s, { owner: e, start: 0, duration: seconds * vm.speed });
+    };
+    O.playSoundWaitOld = function* (e, id, seconds) {
+        const s = soundOf(e, id);
+        if (!s) { for (;;) yield; }
+        if (seconds === null) {
+            host.playSound?.(s, { owner: e, start: 0, duration: 0 });
+            yield* durationMs(Math.floor((s.duration * 1000) / vm.speed))();
+        } else {
+            if (seconds > 0) host.playSound?.(s, { owner: e, start: 0, duration: seconds * vm.speed });
+            yield* durationMs(seconds > 0 ? seconds * 1000 : 0)();
+        }
     };
     O.playSoundRangeWait = function* (e, id, a, b) {
         const s = soundOf(e, id);
@@ -566,11 +686,11 @@ export function makeOps(vm) {
         const start = Math.max(Math.min(a, b), 0);
         const length = Math.max(Math.max(a, b) - start, 0);
         host.playSound?.(s, { owner: e, start, duration: length });
-        yield* durationMs((length * 1000) / vm.speed)();
+        yield* engineWait(Math.abs(a - b) * 1000); // (whatever the speed of the sounds is)
     };
     O.volume = () => vm.volume * 100;
     O.setVolume = (v) => { vm.volume = clamp(v / 100, 0, 1); host.setVolume?.(vm.volume); };
-    O.changeVolume = (v) => O.setVolume(vm.volume * 100 + v);
+    O.changeVolume = (v) => { vm.volume = clamp(v / 100 + vm.volume, 0, 1); host.setVolume?.(vm.volume); };
     O.speed = () => vm.speed;
     O.setSpeed = (v) => { vm.speed = clamp(v, 0.5, 2); host.setSpeed?.(vm.speed); };
     O.changeSpeed = (v) => O.setSpeed(vm.speed + v);
@@ -739,6 +859,9 @@ export function makeOps(vm) {
         p.opacity = clamp(p.opacity + v, 0, 100);
         refill(e, p);
     };
+    // the old opacity blocks: the pen only, and the number is how opaque
+    O.changeOldOpacity = (e, v) => { const b = needBrush(e); b.opacity = clamp(b.opacity + v, 0, 100); restyle(e, b); };
+    O.setOldOpacity = (e, v) => { const b = needBrush(e); b.opacity = clamp(v, 0, 100); restyle(e, b); };
     O.setPenOpacity = (e, v) => {
         const b = needBrush(e);
         const opacity = clamp(v, 0, 100);
@@ -766,10 +889,10 @@ export function makeOps(vm) {
         const s = {
             kind: 'stamp', owner: e, type: e.type, target: e.target, visible: true, removed: false,
             x: e.x, y: e.y, regX: e.regX, regY: e.regY, scaleX: e.scaleX, scaleY: e.scaleY, rotation: e.rotation,
-            width: e.width, height: e.height, picture: e.picture, hsv: e.hsv, brightness: e.brightness, alpha: e.alpha,
+            width: e.width, height: e.height, picture: e.picture, hsv: e.hsv, hue: e.hue, brightness: e.brightness, alpha: e.alpha,
             text: e.text, colour: e.colour, bgColor: e.bgColor, fontSize: e.fontSize, fontFamily: e.fontFamily,
             fontBold: e.fontBold, fontItalic: e.fontItalic, underLine: e.underLine, strike: e.strike,
-            textAlign: e.textAlign, lineBreak: e.lineBreak, textVersion: e.textVersion,
+            textAlign: e.textAlign, lineBreak: e.lineBreak, textVersion: e.textVersion, firstFont: e.firstFont, firstFontStill: e.firstFontStill,
         };
         const list = displayOf(e);
         const at = list.indexOf(e);
@@ -787,7 +910,7 @@ export function makeOps(vm) {
     O.touching = (e, id) => {
         if (!e.visible) return false;
         if (typeof id === 'string' && id.indexOf('wall') >= 0) return C.touchesWall(e, id, 0.2);
-        if (id === 'mouse') return C.hitsPoint(e, vm.mouse.x, vm.mouse.y);
+        if (id === 'mouse') return vm.mouse.moved && C.hitsPoint(e, vm.mouse.x, vm.mouse.y); // (before that nothing touches it, though it reads 0, 0)
         const target = vm.targetById.get(id);
         if (!target) return false;
         const main = target.entity;
@@ -866,6 +989,7 @@ export function makeOps(vm) {
 
     O.speak = (e, text) => { host.speak?.(e, text); };
     O.speakWait = function* (e, text) {
+        if (vm.opts.now) { const end = vm.clockMs + (host.speak?.(e, text) ?? 0) * 1000; while (vm.clockMs < end) yield; return; }
         const done = host.speak?.(e, text);
         yield;
         if (done && typeof done.then === 'function') {
@@ -875,7 +999,10 @@ export function makeOps(vm) {
         }
     };
     O.setVoice = (e, speaker, speed, pitch) => { e.voice = { speaker, speed, pitch, volume: 1 }; };
+    // (kit) opts.now: the check, whose frames run one after the other without a pause: what a server would answer is there
+    // at once (tools/samples.mjs), and the thread goes on when the frame is over, as it would
     const awaited = function* (promise, fallback) {
+        if (vm.opts.now) { yield; return promise ?? fallback; }
         if (!promise || typeof promise.then !== 'function') return promise ?? fallback;
         let state = 0;
         let value = fallback;
@@ -884,6 +1011,62 @@ export function makeOps(vm) {
         return value;
     };
     O.translate = function* (from, text, to) { return yield* awaited(host.translate?.(from, text, to), text); };
+
+    /* ---------------------------------------------------------- expansion blocks --- */
+
+    const expansion = vm.opts.now ? makeExpansionNow(vm) : makeExpansion(vm);
+    vm.expansion = expansion;
+    /** The value of an expansion block: the thread waits for the server's answer (a frame at least). */
+    /**
+     * A value that is a promise in Entry. The thread waits outside the frames; when the value has
+     * come the runtime wakes it at once (Entry does what is left of the block then), and when it
+     * fails the work stops at once. fn: inside a function, which then goes on out of the frames.
+     */
+    const promised = function* (promise, fn) {
+        const job = { done: false, raf: false, fn, late: vm.raf, value: undefined };
+        const thread = vm.current;
+        const run = vm.runs;
+        if (vm.opts.now) vm.answered.push(() => { job.value = promise; job.done = true; vm.wake(thread, job, run); });
+        else promise.then((v) => { job.value = v; job.done = true; vm.wake(thread, job, run); }, (err) => { vm.failLater(err, thread, run); });
+        yield job;
+        return job.value;
+    };
+    O.expansion = function* (fn, type, ...args) { return yield* promised(expansion.run[type](...args), fn); };
+    O.expansionNow = (type, ...args) => expansion.run[type](...args);
+
+    /* --------------------------------------------------------------- block count --- */
+
+    let counts = null;
+    const countBlocks = () => {
+        const one = (block) => {
+            if (block === null || typeof block !== 'object' || typeof block.type !== 'string' || UNCOUNTED.has(block.type)) return 0;
+            let n = 1;
+            for (const q of block.params ?? []) n += one(q);
+            for (const inner of block.statements ?? []) for (const b of inner ?? []) n += one(b);
+            return n;
+        };
+        // only the stacks that start with an event block count
+        const of = (t) => t.scripts.reduce((sum, stack) => sum + (stack[0] && HATS[stack[0].type] ? stack.reduce((s, b) => s + one(b), 0) : 0), 0);
+        const byTarget = new Map(vm.model.targets.map((t) => [t.id, of(t)]));
+        const byScene = new Map();
+        for (const t of vm.model.targets) byScene.set(t.sceneId, (byScene.get(t.sceneId) ?? 0) + byTarget.get(t.id));
+        let all = 0;
+        for (const n of byTarget.values()) all += n;
+        return { byTarget, byScene, all };
+    };
+    const blockCount = (e, which) => {
+        if (!which) return 0;
+        counts ??= countBlocks();
+        const key = String(which);
+        if (key.startsWith('scene-')) return counts.byScene.get(key.slice(6)) ?? 0;
+        if (key === 'all') return counts.all;
+        if (key === 'self') return counts.byTarget.get(e.target.id) ?? 0;
+        // an object that is not there: Entry then counts them all
+        if (key.startsWith('object-')) return counts.byTarget.get(key.slice(7)) ?? counts.all;
+        return 0;
+    };
+    /** "blocks of …": Entry counts once and keeps the answer, and answers with a promise. */
+    O.blockCount = function* (fn, e, which) { return yield* promised(vm.opts.now ? blockCount(e, which) : Promise.resolve(blockCount(e, which)), fn); };
     O.detectLanguage = function* (text) { return yield* awaited(host.detectLanguage?.(text), 'ko'); };
 
     Object.assign(O, makeTableOps(vm));

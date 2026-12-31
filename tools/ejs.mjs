@@ -1,13 +1,16 @@
 // EJS: a small JavaScript subset compiled to Entry blocks.
 // Part of the Entry AI kit. Made by spyoham.
 // The language is described in docs/01-언어.md and docs/02-내장-함수.md.
-import * as acorn from 'acorn';
+import { acorn } from './need.mjs';
 import { expandPagedSource, rewritePaged } from './paged.mjs';
-import { lower, cloneValues, visit, bodyOf, writeOut } from './lower.mjs';
+import { lower, cloneValues, visit, bodyOf, writeOut, isNext } from './lower.mjs';
 import { openNames } from './names.mjs';
 import { BUILTINS, WAITS, TEXTS, keyCode, hintFor } from './builtins.mjs';
+import { BLOCKS, WORDS, SPOTS, SHAPES } from './blocks.mjs';
 
 const ALPHA = 'abcdefghijklmnopqrstuvwxyz0123456789';
+/** the first line of a function that was brought in (tools/import.mjs): an empty text in a variable of it is read as 0, as Entry itself does */
+export const NATIVE = '엔트리 그대로';
 
 /** All the mistakes of a program at once: list = [{ line, message }]. */
 export class CompileErrors extends Error {
@@ -20,13 +23,17 @@ export const MATH_PARTS = { pow: 'pow', atan2: 'atan2d', hypot: 'hypot', sign: '
 // options
 //   consts        names the sources may use as constants
 //   objects       ids of the work's objects, scenes: { name: id }
-//   info          { objectId: { kind, scene, first (is in the first scene), pictures: [names], sounds: [names] } } for the warnings
+//   info          { objectId: { kind, scene, first (is in the first scene), pictures: [names], sounds: [names], soundIds: { name: id } } } for the warnings
+//   tables        { name: { id, columns: [names], charts: [{ title }] } }
+//   names         { name in the source: what the work shows } for variables and lists; for a function what stands on its block: 'move %1 by %2'
 //   nameArgs      { functionName: { index, names: { name: number }, what } }: an argument given by name, a number in the work
 //   comments      false: leave the source's comments out of the blocks
 //   speed         frames a second of the work: Entry's wait block waits 60 / speed times too long, waitSec makes up for it
 //   tessvm        true: shape the blocks for the tessvm runner (numbers made by `- 0`, x + 3 as x - (-3))
+//   asIs          true for a work that came from elsewhere (tools/import.mjs): what Entry can do and a new work should not is only told,
+//                 and x += 1 is Entry's own block for it (change_variable) where a new work gets x = x + 1
 //   fastPlus, constPool, skipZeroInit, funcWeights: see docs/06-최적화.md
-export function compileProgram(sources, { consts: extConsts = {}, funcWeights = {}, tessvm = false, fastPlus = false, constPool = false, plainNumbers = !tessvm, skipZeroInit = false, objects = null, scenes = {}, info = {}, nameArgs = {}, comments = true, nameOf = (id) => id, speed = 60, blankLists = [], data = {} } = {}) {
+export function compileProgram(sources, { consts: extConsts = {}, funcWeights = {}, tessvm = false, fastPlus = false, constPool = false, plainNumbers = !tessvm, skipZeroInit = false, objects = null, scenes = {}, info = {}, tables = {}, names = {}, nameArgs = {}, comments = true, nameOf = (id) => id, speed = 60, blankLists = [], data = {}, asIs = false } = {}) {
     const errors = [];
     const warnings = [];
     const lineOf = (node) => node?.loc?.start?.line ?? 0;
@@ -50,9 +57,11 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
     const found = [];
     const ast = rewritePaged(acorn.parse(src, { ecmaVersion: 2022, sourceType: 'script', locations: true, onComment: found }), paged);
     // function f(a, b = 1): what a call leaves out is filled in
-    const defaults = new Map();
+    // (one that is true / false when it is left out is a yes / no of the function: a condition, not a number)
+    const defaults = new Map(), yesNo = new Map();
     for (const st of ast.body) if (st.type === 'FunctionDeclaration' && st.params.some((p) => p.type === 'AssignmentPattern')) {
         defaults.set(st.id.name, st.params.map((p) => (p.type === 'AssignmentPattern' ? p.right : null)));
+        yesNo.set(st.id.name, st.params.map((p) => typeof p.right?.value === 'boolean'));
         st.params = st.params.map((p) => (p.type === 'AssignmentPattern' ? p.left : p));
     }
     if (defaults.size) visit(ast, (n) => {
@@ -104,7 +113,7 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
             case 'UnaryExpression': { const v = evalConst(node.argument); if (node.operator === '-') return -v; if (node.operator === '+') return +v; if (node.operator === '!') return !v; break; }
             case 'BinaryExpression': {
                 const a = evalConst(node.left), b = evalConst(node.right);
-                switch (node.operator) { case '+': return a + b; case '-': return a - b; case '*': return a * b; case '/': return a / b; case '%': return a % b; case '**': return a ** b; }
+                switch (node.operator) { case '+': return a + b; case '-': return a - b; case '*': return a * b; case '/': return a / b; case '%': return a - b * Math.floor(a / b); case '**': return a ** b; }
                 break;
             }
             case 'CallExpression':
@@ -120,7 +129,9 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
     // before all others, puts the empty text in
     const empty = [];
     const first = (objects ?? []).find((id) => info[id]?.first ?? true) ?? null;
-    const reserved = (node, name) => { if (Object.hasOwn(BUILTINS, name)) err(node, `'${name}' is the name of a built-in function: choose another name`); };
+    /** those of the names that something is put into */
+    const assignedIn = (body, names) => { const r = new Set(); visit(body, (n) => { const t = n.type === 'AssignmentExpression' ? n.left : n.type === 'UpdateExpression' ? n.argument : null; if (t?.type === 'Identifier' && names.includes(t.name)) r.add(t.name); }); return r; };
+    const reserved = (node, name) => { if (Object.hasOwn(BUILTINS, name) && !BUILTINS[name].soft) err(node, `'${name}' is the name of a built-in function: choose another name`); };
     for (const st of ast.body) guard(st, () => {
         if (st.type !== 'VariableDeclaration') return;
         for (const d of st.declarations) guard(d, () => {
@@ -129,7 +140,10 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
             if (Object.hasOwn(consts, name) || globals.has(name) || lists.has(name)) err(d, `'${name}' is declared twice`);
             if (d.init && d.init.type === 'ArrayExpression') {
                 if (d.init.elements.some((e) => e?.type === 'ArrayExpression')) err(d, `리스트에는 수와 글만 들어갑니다 (리스트 안의 리스트 없음). 짝은 두 리스트로 나누거나 (const DX = [1, 0], DY = [0, 1]; … DX[k], DY[k], 첫 항목이 1번), 적어 놓고 돕니다: for (const [dx, dy] of [[1, 0], [0, 1]]) { … }. 표는 한 줄로: ${name}[(줄 - 1) * 너비 + 칸]`);
-                lists.set(name, { id: newId(), init: d.init.elements.map(evalConst) });
+                // (`let rock$items = []` belongs to the object rock, every clone has its own)
+                const owner = name.includes('$') && !name.startsWith('$') ? name.slice(0, name.indexOf('$')) : null;
+                if (owner) objectId(d, owner);
+                lists.set(name, { id: newId(), init: d.init.elements.map(evalConst), object: owner });
                 return;
             }
             const constant = (init) => { try { return evalConst(init); } catch (e) { e.message = `the first value of a global has to be a constant (${e.message}); set it in on('start', ...)`; throw e; } };
@@ -152,7 +166,9 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
             const value = !!(last && last.type === 'ReturnStatement' && last.argument);
             if (funcs.has(name)) err(st, `function '${name}' is written twice`);
             if (st.params.some((p) => p.type !== 'Identifier')) err(st, `function ${name}: plain names only as parameters`);
-            funcs.set(name, { id: newId(), name, node: st, params: st.params.map(p => p.name), paramIds: st.params.map(() => newId(4)), value, locals: new Map() });
+            const params = st.params.map((p) => p.name), bools = params.map((_, i) => yesNo.get(name)?.[i] ?? false), shadow = assignedIn(st.body, params);
+            if (bools.some(Boolean)) visit(st.body, (n) => { if (n.type === 'Identifier' && !shadow.has(n.name) && bools[params.indexOf(n.name)]) n.yes = true; });
+            funcs.set(name, { id: newId(), name, native: body[0]?.type === 'ExpressionStatement' && body[0].expression.value === NATIVE, node: st, params, bools, shadow, paramIds: params.map(() => newId(4)), value, locals: new Map() });
             reserved(st, name);
         } else if (st.type === 'ExpressionStatement' && st.expression.type === 'CallExpression' && st.expression.callee.name === 'on') {
             const [ev, obj, fn] = st.expression.arguments;
@@ -181,7 +197,7 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
         visit(node, (n) => {
             if (hit) return false;
             if (n.type === 'ForStatement' && !n.init && !n.test && !n.update) hit = n;
-            if (n.type === 'CallExpression' && WAITS.has(n.callee.name)) hit = n;
+            if (n.type === 'CallExpression' && !funcs.has(n.callee.name) && (WAITS.has(n.callee.name) || (n.callee.name === 'block' && SHAPES[n.arguments[0]?.value]?.waits))) hit = n;
             return undefined;
         });
         return hit;
@@ -191,7 +207,7 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
         again = false;
         for (const f of funcs.values()) if (!f.yields) { const c = calledIn(f.node.body).find((n) => funcs.get(n.callee.name)?.yields); if (c) { f.yields = c; again = true; } }
     }
-    for (const f of funcs.values()) if (f.value && f.yields) note(lineOf(f.yields), `function ${f.name} gives a value, so it cannot wait in here (for (;;), waitSec, waitUntil, ask, sayFor, glide, soundWait)`);
+    for (const f of funcs.values()) if (f.value && f.yields) (asIs ? (l, m) => warnings.push({ line: l, message: m }) : note)(lineOf(f.yields), `function ${f.name} gives a value, so it cannot wait in here (for (;;), waitSec, waitUntil, ask, sayFor, glide, soundWait)`);
     const yieldsIn = (body) => !!waitsHere(body) || calledIn(body).some((n) => funcs.get(n.callee.name)?.yields);
     // the objects that ever have clones
     const cloned = new Set();
@@ -231,7 +247,7 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
     for (let size = -1; size !== blank.size;) {
         size = blank.size;
         const look = (body, f) => visit(body, (n) => {
-            const put = (key, v) => { if (mayBeEmpty(v, f)) blank.add(key); };
+            const put = (key, v) => { if (!(key.includes(':') && funcs.get(key.slice(0, key.indexOf(':')))?.native) && mayBeEmpty(v, f)) blank.add(key); };
             if (n.type === 'VariableDeclaration') for (const d of n.declarations) put(keyIn(f, d.id.name), d.init);
             if (n.type === 'AssignmentExpression' && n.operator === '=') {
                 if (n.left.type === 'Identifier') for (const v of n.right.type === 'ArrayExpression' ? n.right.elements : [n.right]) put(keyIn(f, n.left.name), v);
@@ -316,7 +332,7 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
             if (f.texts.has(name)) return { kind: 'global', id: f.texts.get(name) };
             if (f.locals.has(name)) return { kind: 'local', id: f.locals.get(name) };
             const pi = f.params.indexOf(name);
-            if (pi >= 0) return { kind: 'param', id: f.paramIds[pi] };
+            if (pi >= 0) return { kind: 'param', id: f.paramIds[pi], bool: f.bools[pi] };
         } else if (scope.hlocals && scope.hlocals.has(name)) {
             return { kind: 'global', id: scope.hlocals.get(name) };
         }
@@ -348,7 +364,7 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
     }
     function newTemp(scope, text = false) {
         const name = `$t${tempCounter++}${text && scope.fn ? 0 : ''}`;    // (counted anew for every statement)
-        if (text && scope.fn) blank.add(`${scope.fn.name}:${name}`);
+        if (text && scope.fn && !scope.fn.native) blank.add(`${scope.fn.name}:${name}`);
         declareLocal(scope, name, null);
         return name;
     }
@@ -362,11 +378,11 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
     }
     function getRef(ref) {
         if (ref.kind === 'local') return B('get_func_variable', [ref.id, null]);
-        if (ref.kind === 'param') return B(`stringParam_${ref.id}`, []);
+        if (ref.kind === 'param') return B(`${ref.bool ? 'boolean' : 'string'}Param_${ref.id}`, []);
         return B('get_variable', [ref.id, null]);
     }
     const MATH1 = { floor: 'floor', ceil: 'ceil', round: 'round', abs: 'abs', sqrt: 'root', log: 'ln' };
-    const TRIG = { sind: 'sin', cosd: 'cos', tand: 'tan', atand: 'atan_radian', asind: 'asin_radian', acosd: 'acos_radian' };
+    const isNumber = (t) => t !== '' && !Number.isNaN(Number(t));
 
     // expression -> block; pre-statements pushed to `pre`
     function expr(node, scope, pre) {
@@ -451,12 +467,13 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
     function isCond(node) {
         switch (node.type) {
             case 'Literal': return typeof node.value === 'boolean';
+            case 'Identifier': return !!node.yes;
             case 'UnaryExpression': return node.operator === '!';
             case 'BinaryExpression': return node.operator in CMP;
             case 'LogicalExpression': return true;
             case 'CallExpression':
                 if (node.callee.type === 'MemberExpression') return node.callee.property.name === 'includes';
-                return !funcs.has(node.callee.name) && BUILTINS[node.callee.name]?.kind === 'b';
+                return !funcs.has(node.callee.name) && (node.callee.name === 'block' ? SHAPES[node.arguments[0]?.value]?.kind === 'b' : BUILTINS[node.callee.name]?.kind === 'b');
         }
         return false;
     }
@@ -652,10 +669,11 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
                     if (!Object.hasOwn(named.names, a.value)) err(a, `unknown ${named.what} '${a.value}' (${Object.keys(named.names).join(', ') || 'work.mjs has none'})`);
                     return num(named.names[a.value]);
                 }
-                return poolConst(A(i), scope);
+                return f.bools[i] ? cond(a, scope, pre) : poolConst(A(i), scope);
             }), null]);
         }
         if (c.type !== 'Identifier') err(node, 'this cannot be called');
+        if (name === 'block') return rawBlock(node, scope, pre, asValue);
         const known = Object.hasOwn(BUILTINS, name) ? BUILTINS[name] : null;
         if (!known && (Object.hasOwn(consts, name) || globals.has(name) || lists.has(name))) err(node, `'${name}' 은(는) 이 작품의 변수 이름이라 ${name}(…) 로 부를 수 없습니다 (키트의 함수와 이름이 겹치면 변수의 이름을 바꿉니다)`);
         if (!known) err(node, `unknown function ${name}` + (hintFor(name, [...Object.keys(BUILTINS), ...funcs.keys()]) || ' (node tools/help.mjs lists them)'));
@@ -663,149 +681,9 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
         if (asValue && known.kind === 'c') err(node, `${name}(...) gives no value: write it as a statement of its own`);
         if (!asValue && known.kind !== 'c') err(node, `${name}(...) gives a value: it does nothing as a statement`);
         lint(name, node, scope);
-        if (TRIG[name]) return B('calc_operation', [null, A(0), null, TRIG[name]]);
         switch (name) {
-            // ---- values ----
-            case 'mod': return B('quotient_and_mod', [null, A(0), null, A(1), null, 'MOD']);
-            case 'idiv': return B('quotient_and_mod', [null, A(0), null, A(1), null, 'QUOTIENT']);
-            case 'frac': return B('calc_operation', [null, A(0), null, 'unnatural']);
-            case 'sqr': return B('calc_operation', [null, A(0), null, 'square']);
-            case 'rand': return B('calc_rand', [null, A(0), null, A(1), null]);
             case 'str': { let acc = A(0); for (let i = 1; i < args.length; i++) acc = B('combine_something', [null, acc, null, A(i), null]); return acc; }
-            case 'key':
-                if (!isConstExpr(args[0])) err(node, "key(...): which keys can that be? Write them in the code or in a list ('a', 'left' ...), or go through them: for (const [k, n] of [['a', 1], ['s', 2]]) { if (key(k)) { ... } }");
-                return B('is_press_some_key', [String(keyOf(node, evalConst(args[0]))), null]);
-            case 'mouseX': return B('coordinate_mouse', [null, 'x', null]);
-            case 'mouseY': return B('coordinate_mouse', [null, 'y', null]);
-            case 'mouseDown': return B('is_clicked', [null]);
-            case 'timer': return B('get_project_timer_value', [null, 0]);
-            case 'charAt': return B('char_at', [null, A(0), null, A(1), null]);
-            case 'strlen': return B('length_of_string', [null, A(0), null]);
-            case 'indexOf': return B('index_of_string', [null, A(0), null, A(1), null]);
-            case 'substr': return B('substring', [null, A(0), null, A(1), null, A(2), null]);
-            // every `old` in the text becomes `new`
-            case 'replace': return B('replace_string', [null, A(0), null, A(1), null, A(2), null]);
-            case 'rgb': return B('change_rgb_to_hex', [A(0), A(1), A(2)]);
-            // the text in lower case
-            case 'lower': return B('change_string_case', [null, A(0), null, 'toLowerCase', null]);
             case 'bool': return expr(args[0], scope, pre);
-            case 'upper': return B('change_string_case', [null, A(0), null, 'toUpperCase', null]);
-            case 'reverse': return B('reverse_of_string', [null, A(0), null]);
-            case 'countOf': return B('count_match_string', [A(0), null, A(1), null]);
-            case 'isNumber': return B('is_type', [A(0), null, 'number', null]);
-            // ---- this object and the others ----
-            case 'x': return B('coordinate_object', [null, objectId(node, args.length ? evalConst(args[0]) : 'self', ['self']), null, 'x']);
-            case 'y': return B('coordinate_object', [null, objectId(node, args.length ? evalConst(args[0]) : 'self', ['self']), null, 'y']);
-            case 'rotation': return B('coordinate_object', [null, objectId(node, args.length ? evalConst(args[0]) : 'self', ['self']), null, 'rotation']);
-            case 'direction': return B('coordinate_object', [null, objectId(node, args.length ? evalConst(args[0]) : 'self', ['self']), null, 'direction']);
-            case 'size': return B('coordinate_object', [null, objectId(node, args.length ? evalConst(args[0]) : 'self', ['self']), null, 'size']);
-            case 'costumeIndex': return B('coordinate_object', [null, objectId(node, args.length ? evalConst(args[0]) : 'self', ['self']), null, 'picture_index']);
-            case 'costumeName': return B('coordinate_object', [null, objectId(node, args.length ? evalConst(args[0]) : 'self', ['self']), null, 'picture_name']);
-            case 'touching': return B('reach_something', [null, objectId(node, evalConst(args[0]), ['mouse', 'wall', 'wall_up', 'wall_down', 'wall_left', 'wall_right']), null]);
-            case 'distanceTo': return B('distance_something', [null, objectId(node, evalConst(args[0]), ['mouse']), null]);
-            case 'objectClicked': return B('is_object_clicked', [null]);
-            case 'textOf': return B('text_read', [objectId(node, args.length ? evalConst(args[0]) : 'self', ['self'])]);
-            case 'volumeNow': return B('get_sound_volume', [null]);
-            case 'setX': return B('locate_x', [A(0), null]);
-            case 'setY': return B('locate_y', [A(0), null]);
-            case 'moveX': return B('move_x', [A(0), null]);
-            case 'moveY': return B('move_y', [A(0), null]);
-            case 'move': return B('move_direction', [A(0), null]);
-            case 'gotoObject': return B('locate', [objectId(node, evalConst(args[0]), ['mouse']), null]);
-            case 'glide': return B('locate_xy_time', [A(0), A(1), A(2), null]);
-            case 'setRotation': return B('rotate_absolute', [A(0), null]);
-            case 'turn': return B('rotate_relative', [A(0), null]);
-            case 'setDirection': return B('direction_absolute', [A(0), null]);
-            case 'turnDirection': return B('direction_relative', [A(0), null]);
-            case 'lookAt': return B('see_angle_object', [objectId(node, evalConst(args[0]), ['mouse']), null]);
-            case 'bounce': return B('bounce_wall', [null]);
-            case 'flipX': return B('flip_x', [null]);
-            case 'flipY': return B('flip_y', [null]);
-            case 'changeSize': return B('change_scale_size', [A(0), null]);
-            case 'nextCostume': return B('change_to_next_shape', ['next', null]);
-            case 'prevCostume': return B('change_to_next_shape', ['prev', null]);
-            case 'addEffect': return B('add_effect_amount', [String(evalConst(args[0])), A(1), null]);
-            case 'say': return B('dialog', [A(0), 'speak', null]);
-            case 'think': return B('dialog', [A(0), 'think', null]);
-            case 'sayFor': return B('dialog_time', [A(0), A(1), 'speak', null]);
-            case 'sayOff': return B('remove_dialog', [null]);
-            case 'append': return B('text_append', [A(0), null]);
-            case 'cloneOf': return B('create_clone', [objectId(node, evalConst(args[0])), null]);
-            case 'deleteAllClones': return B('remove_all_clones', [null]);
-            case 'scene': return B('start_scene', [sceneId(node, evalConst(args[0])), null]);
-            case 'nextScene': return B('start_neighbor_scene', ['next', null]);
-            case 'prevScene': return B('start_neighbor_scene', ['pre', null]);
-            case 'restart': return B('restart_project', [null]);
-            case 'stopOthers': return B('stop_object', ['otherThread', null]);
-            case 'stopObject': return B('stop_object', ['thisObject', null]);
-            case 'soundWait': return B('sound_something_wait_with_block', [A(0), null]);
-            case 'changeVolume': return B('sound_volume_change', [A(0), null]);
-            case 'changePenSize': return B('change_thickness', [A(0), null]);
-            case 'varShow': case 'varHide': {
-                const g = args[0] && globals.get(args[0].name);
-                if (!g) err(node, lists.has(args[0]?.name) ? `${args[0].name} is a list: ${name === 'varShow' ? 'listShow' : 'listHide'}` : 'unknown variable ' + (args[0] && args[0].name));
-                return B(name === 'varShow' ? 'show_variable' : 'hide_variable', [g.id, null]);
-            }
-            // ---- statements ----
-            case 'stamp': return B('brush_stamp', [null]);
-            case 'eraseAll': return B('brush_erase_all', [null]);
-            case 'costume': return B('change_to_some_shape', [A(0), null]);
-            case 'goto': return B('locate_xy', [A(0), A(1), null]);
-            case 'resetSize': return B('reset_scale_size', [null]);
-            case 'stretchW': return B('stretch_scale_size', ['WIDTH', A(0), null]);
-            case 'stretchH': return B('stretch_scale_size', ['HEIGHT', A(0), null]);
-            case 'setSize': return B('set_scale_size', [A(0), null]);
-            case 'show': return B('show', [null]);
-            case 'hide': return B('hide', [null]);
-            case 'effect': return B('change_effect_amount', [String(evalConst(args[0])), A(1), null]);
-            case 'clearEffects': return B('erase_all_effects', [null]);
-            case 'cloneSelf': return B('create_clone', ['self', null]);
-            case 'deleteClone': return B('delete_clone', [null]);
-            case 'sound': return B('sound_something_with_block', [A(0), null]);
-            case 'stopSounds': return B('sound_silent_all', ['all', null]);
-            case 'volume': return B('sound_volume_set', [A(0), null]);
-            // playback rate of every sound (Entry and tessvm clamp it to 0.5 .. 2)
-            case 'soundSpeed': return B('sound_speed_set', [A(0), null]);
-            // ask and wait for a typed answer
-            case 'ask': return B('ask_and_wait', [A(0), null]);
-            case 'answer': return B('get_canvas_input_value', [null]);
-            case 'hideAnswer': return B('set_visible_answer', ['HIDE', null]);
-            // the signed-in player's nickname (a space, or 'guest', when nobody is)
-            case 'nickname': return B('get_nickname', []);
-            case 'write': return B('text_write', [A(0), null]);
-            // a list's window on the stage
-            case 'listShow': case 'listHide': {
-                const l = lists.get(args[0].name);
-                if (!l) err(node, 'unknown list ' + args[0].name);
-                return B(name === 'listShow' ? 'show_list' : 'hide_list', [l.id, null]);
-            }
-            case 'textColor': return B('text_change_font_color', [B('color', [String(evalConst(args[0]))]), null]);
-            case 'textColorHex': return B('text_change_font_color', [A(0), null]);
-            case 'dateSec': return B('get_date', [null, 'SECOND', null]);
-            case 'dateMin': return B('get_date', [null, 'MINUTE', null]);
-            case 'dateHour': return B('get_date', [null, 'HOUR', null]);
-            case 'dateDay': return B('get_date', [null, 'DAY', null]);
-            // (Entry's MONTH is 1-12)
-            case 'dateMonth': return B('get_date', [null, 'MONTH', null]);
-            case 'dateYear': return B('get_date', [null, 'YEAR', null]);
-            case 'broadcast': { const m = evalConst(args[0]); if (!sent.has(m)) sent.set(m, node); return B('message_cast', [messageId(m), null]); }
-            case 'timerReset': return B('choose_project_timer_action', [null, 'RESET', null, null]);
-            case 'timerStart': return B('choose_project_timer_action', [null, 'START', null, null]);
-            case 'timerHide': return B('set_visible_project_timer', [null, 'HIDE', null, null]);
-            case 'toFront': return B('change_object_index', ['FRONT', null]);
-            case 'toBack': return B('change_object_index', ['BACK', null]);
-            case 'penDown': return B('start_drawing', [null]);
-            case 'penUp': return B('stop_drawing', [null]);
-            case 'penColor': return B('set_color', [B('color', [String(evalConst(args[0]))]), null]);
-            case 'penColorHex': return B('set_color', [A(0), null]);
-            case 'fillColorHex': return B('set_fill_color', [A(0), null]);
-            case 'fillStart': return B('start_fill', [null]);
-            case 'fillStop': return B('stop_fill', [null]);
-            case 'penSize': return B('set_thickness', [A(0), null]);
-            // transparency of everything the pen draws next, 0 (solid) .. 100 %
-            case 'penAlpha': return B('set_brush_tranparency', [A(0), null]);
-            case 'stopAll': return B('stop_object', ['all', null]);
-            case 'stopThread': return B('stop_object', ['thisThread', null]);
             case 'nextFrame': return B('wait_second', [num(0), null]);
             case 'waitSec': return B('wait_second', [speed === 60 ? A(0) : value({ type: 'BinaryExpression', operator: '*', left: args[0], right: { type: 'Literal', value: speed / 60, raw: String(speed / 60), start: node.start, end: node.end }, start: node.start, end: node.end }, scope, pre), null]);
             case 'waitUntil': {
@@ -816,7 +694,77 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
                 return B('repeat_inf', [null, null], [[...p2, B('_if', [c2, null], [[B('stop_repeat', [null])]])]]);
             }
         }
-        err(node, `unknown function ${name}`);
+        return B(BLOCKS[name].type, BLOCKS[name].places.map((p) => fill(p, node, scope, pre)));
+    }
+    /** what stands in one place of a block (tools/blocks.mjs says what each place takes) */
+    function fill(p, node, scope, pre) {
+        if (p.fixed !== undefined) return p.fixed;
+        if (p.arg === undefined) return null;
+        const a = node.arguments[p.arg], name = node.callee.name;
+        switch (p.kind) {
+            case 'value': return value(a, scope, pre);
+            case 'c': return cond(a, scope, pre);
+            case 'colour': return isConstExpr(a) ? B('color', [String(evalConst(a))]) : value(a, scope, pre);
+            case 'var': case 'list': {
+                const v = (p.kind === 'var' ? globals : lists).get(a?.name);
+                if (!v) err(node, p.kind === 'var' && lists.has(a?.name) ? `${a.name} is a list: ${name === 'varShow' ? 'listShow' : 'listHide'}` : `unknown ${p.kind === 'var' ? 'variable' : 'list'} ${a?.name}`);
+                return v.id;
+            }
+            case 'key':
+                if (!isConstExpr(a)) err(node, "key(...): which keys can that be? Write them in the code or in a list ('a', 'left' ...), or go through them: for (const [k, n] of [['a', 1], ['s', 2]]) { if (key(k)) { ... } }");
+                return String(keyOf(node, evalConst(a)));
+            case 'column': {
+                const t = tables[evalConst(node.arguments[0])], c = isConstExpr(a) ? evalConst(a) : null, i = t?.columns.indexOf(String(c)) ?? -1;
+                if (typeof c === 'string' && i < 0 && !isNumber(c)) err(node, `${name}: 테이블에 '${c}' 열이 없습니다 (${t?.columns.join(', ') ?? '없음'})`);
+                return i >= 0 ? B('get_table_fields', [i + 1]) : value(a, scope, pre);
+            }
+        }
+        if (a && !isConstExpr(a)) err(a, `${name}(...): ${p.arg + 1}번째는 코드에 그대로 적습니다 (계산한 값은 넣을 수 없는 자리입니다)`);
+        const v = a ? evalConst(a) : 'self';
+        switch (p.kind) {
+            case 'self': case 'mouse': case 'touch': case 'object': case 'spot': return objectId(node, v, SPOTS[p.kind]);
+            case 'scene': return sceneId(node, v);
+            case 'message': if (!sent.has(v)) sent.set(v, node); return messageId(v);
+            case 'count': return SPOTS.count.includes(v) ? v : v in scenes ? 'scene-' + scenes[v] : 'object-' + objectId(node, v);
+            case 'sound': {
+                const has = (scope.fn ? Object.values(info) : [info[scope.object]]).filter((o) => o?.soundIds && Object.hasOwn(o.soundIds, v));
+                if (!has.length) err(node, `${name}('${v}'): 그런 이름의 소리가 없습니다`);
+                return has[0].soundIds[v];
+            }
+            case 'table': if (!Object.hasOwn(tables, v)) err(node, `테이블 '${v}' 이(가) 없습니다 (${Object.keys(tables).join(', ') || "work.mjs 의 tables: { 이름: { columns: ['열1', '열2'], rows: [[1, 2]] } } 에 적습니다"})`); return tables[v].id;
+            case 'chart': { const i = typeof v === 'number' ? v - 1 : (tables[evalConst(node.arguments[0])]?.charts ?? []).findIndex((c) => c.title === v); if (i < 0) err(node, `${name}: 차트 '${v}' 이(가) 없습니다`); return i; }
+            case 'area': { const [place, sub = 'all'] = String(v).split('/'); return B('get_korea_area_code', [word('place', place, node, a), sub]); }
+        }
+        return word(p.kind, v, node, a);
+    }
+    /** one of the words a place takes (WORDS of tools/blocks.mjs), or what the block holds for it */
+    function word(kind, v, node, at) {
+        const words = WORDS[kind], t = String(v);
+        if (Object.hasOwn(words, t)) return words[t];
+        if (Object.values(words).includes(t)) return t;
+        return err(at ?? node, `${node.callee.name}(${BUILTINS[node.callee.name]?.params ?? '…'}): '${t}' 은(는) 없습니다 (${Object.keys(words).join(', ')})`);
+    }
+    const RAW = { v: 'value', c: 'c', V: 'var', L: 'list', M: 'message', S: 'scene', T: 'table', O: 'spot', N: 'sound' };
+    /** block('type', …): a block of Entry that has no name of its own here. What is left out is what the editor puts there */
+    function rawBlock(node, scope, pre, asValue) {
+        const [t] = node.arguments, type = t && isConstExpr(t) ? String(evalConst(t)) : '', shape = SHAPES[type];
+        if (!shape) err(node, `block('${type}'): 그런 블록이 없습니다` + hintFor(type, Object.keys(SHAPES)));
+        if (/[hlw]/.test(shape.kind)) err(node, shape.kind === 'h' ? `${type} 은(는) 시작 블록입니다: on('block:${type}', '오브젝트', function () { … })` : `${type} 은(는) 안에 블록이 들어가는 블록입니다: while, for, if 로 씁니다`);
+        if (asValue !== (shape.kind !== 'c')) err(node, asValue ? `block('${type}') gives no value: write it as a statement of its own` : `block('${type}') gives a value: it does nothing as a statement`);
+        const places = [...shape.places], takes = places.filter((k) => k !== '-').length;
+        if (node.arguments.length - 1 > takes) err(node, `block('${type}', …): 자리는 ${takes}개입니다 (${shape.text})`);
+        let n = 0;
+        return B(type, places.map((k, i) => {
+            if (k === '-') return null;
+            const a = node.arguments[++n], choices = shape.choices[i] || null;
+            if (!a || (a.type === 'Literal' && a.value === null)) return k === 'O' ? 'self' : choices?.[0][1] ?? null;
+            if (k === 'v' && isCond(a)) return expr(a, scope, pre);
+            if (k !== 'd') return fill({ arg: n, kind: RAW[k] }, node, scope, pre);
+            if (!isConstExpr(a)) err(a, `block('${type}', …): ${n}번째는 코드에 그대로 적습니다${choices ? ' (' + choices.map((c) => `'${c[1]}' ${c[0]}`).join(', ') + ')' : ''}`);
+            const v = evalConst(a), hit = choices?.find((c) => String(c[1]) === String(v) || c[0] === String(v));
+            if (choices && !hit) warn(a, `block('${type}', …): '${v}' 은(는) 엔트리의 목록에 없습니다 (${choices.map((c) => `'${c[1]}' ${c[0]}`).join(', ')})`);
+            return hit ? hit[1] : v;
+        }));
     }
     const keyOf = (node, k) => { try { return keyCode(k); } catch (e) { return err(node, e.message); } };
     const sent = new Map();         // signal -> where it is first sent
@@ -829,6 +777,7 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
         if (!here.length) return;
         if (name === 'costume' && typeof text === 'string' && !/^\d+$/.test(text) && !here.some((o) => o.pictures.includes(text))) warn(node, `costume('${text}'): ${scope.fn ? 'no object has' : `object '${scope.object}' has no`} picture of that name${scope.fn ? '' : ` (${here[0].pictures.join(', ') || 'none'})`}`);
         if ((name === 'sound' || name === 'soundWait') && typeof text === 'string' && !here.some((o) => o.sounds.includes(text))) warn(node, `${name}('${text}'): ${scope.fn ? 'no object has' : `object '${scope.object}' has no`} sound of that name${scope.fn ? '' : ` (${here[0].sounds.join(', ') || 'none'})`} - it stays silent`);
+        if (!asIs && !scope.fn && here[0].kind === 'textBox' && /^(effect|addEffect)$/.test(name)) err(node, `${name}(...) in '${scope.object}': a text box has no effects, and Entry stops the whole work here. Large letters as a picture can: sprite('…', { pictures: [pic.text('글', { size: 30 })] }); letters(...) fade by themselves; or show() / hide()`);
         if (!scope.fn && here[0].kind !== 'textBox' && /^(write|append|textColor|textColorHex)$/.test(name)) warn(node, `${name}(...) in '${scope.object}', which is not a text box: nothing is written`);
     }
     const messages = new Map();
@@ -902,8 +851,9 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
             case 'WhileStatement': {
                 const pre = [];
                 const c = cond(s.test, scope, pre);
-                const body = compileBody(bodyOf(s.body), scope);
-                out.push(...pre, B('repeat_while_true', [c, 'while', null], [[...body, ...cloneBlocks(pre), trick()]]));
+                const list = bodyOf(s.body), plain = !pre.length && isNext(list.at(-1));
+                const body = compileBody(plain ? list.slice(0, -1) : list, scope);
+                out.push(...pre, B('repeat_while_true', [c, 'while', null], [plain ? body : [...body, ...cloneBlocks(pre), trick()]]));
                 return;
             }
             case 'ForOfStatement': {
@@ -912,8 +862,9 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
                 if (!(r.type === 'CallExpression' && r.callee.name === 'rep')) err(s, 'for ... of goes over a list (for (const v of L)) or counts (for (const _ of rep(n)))');
                 const pre = [];
                 const cnt = value(r.arguments[0], scope, pre);
-                const body = compileBody(bodyOf(s.body), scope);
-                out.push(...pre, B('repeat_basic', [cnt, null], [[...body, trick()]]));
+                const list = bodyOf(s.body), plain = isNext(list.at(-1));
+                const body = compileBody(plain ? list.slice(0, -1) : list, scope);
+                out.push(...pre, B('repeat_basic', [cnt, null], [plain ? body : [...body, trick()]]));
                 return;
             }
             case 'ForStatement': {
@@ -988,6 +939,9 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
             if (op === '=') return [...pre, setRef(r, rhs, e, scope)];
             const bop = { '+=': 'PLUS', '-=': 'MINUS', '*=': 'MULTI', '/=': 'DIVIDE' }[op];
             if (!bop && op !== '%=') err(e, `${op} is not there (=, +=, -=, *=, /=, %=)`);
+            // (a work that was brought in keeps Entry's own block for it: its result has as many decimals as the two numbers)
+            const by = !asIs || r.kind !== 'global' ? null : op === '+=' ? rhs : op === '-=' && typeof e.right?.value === 'number' ? num(-e.right.value) : null;
+            if (by) return [...pre, B('change_variable', [r.id, by, null])];
             return [...pre, setRef(r, apply(getRef(r), bop), e)];
         }
         if (target.type === 'MemberExpression' && target.computed) {
@@ -1024,23 +978,15 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
         const about = notes.get(curLine);
         notes.delete(curLine);
         // parameters that get assigned are copied to a local of the same name
-        const shadow = new Set();
-        (function scan(n) {
-            if (!n || typeof n !== 'object') return;
-            if (Array.isArray(n)) { n.forEach(scan); return; }
-            if ((n.type === 'AssignmentExpression' && n.left.type === 'Identifier') || (n.type === 'UpdateExpression' && n.argument.type === 'Identifier')) {
-                const nm = (n.left || n.argument).name;
-                if (f.params.includes(nm)) shadow.add(nm);
-            }
-            for (const k in n) if (k !== 'loc' && n[k] && typeof n[k] === 'object') scan(n[k]);
-        })(f.node.body);
+        const { shadow } = f;
         f.noPool = !/"type":"(While|For|ForOf)Statement"/.test(JSON.stringify(f.node.body, (k, v) => (k === 'loc' ? undefined : v)));
         const scope = { fn: f, shadow };
         const pre0 = [];
         for (const nm of shadow) {
-            const pr = { kind: 'param', id: f.paramIds[f.params.indexOf(nm)] };
+            const at = f.params.indexOf(nm), given = getRef({ kind: 'param', id: f.paramIds[at], bool: f.bools[at] });
             declareLocal(scope, nm, null);
-            pre0.push(setRef(localRef(scope, nm), getRef(pr)));
+            const r = localRef(scope, nm);
+            pre0.push(f.bools[at] ? B('if_else', [given, null, null], [[setRef(r, num(1))], [setRef(r, num(0))]]) : setRef(r, given));
         }
         const body = f.node.body.body;
         const stmts = f.value ? body.slice(0, -1) : body;
@@ -1058,11 +1004,16 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
         // statement in it
         if (!blocks.length) blocks.push(B('_if', [B('False', []), null], [[]]));
         // parameter chain
-        let chain = null;
-        for (let i = f.params.length - 1; i >= 0; i--) {
-            chain = { ...B('function_field_string', [B(`stringParam_${f.paramIds[i]}`, []), chain]), copyable: false, assemble: false };
-        }
-        const label = { ...B('function_field_label', [f.name, chain]), copyable: false };
+        // (names: { shoot: '%1 쪽으로 %2 만큼 쏘기' } says how it reads; else its name and then what it takes)
+        const says = names[f.name] ?? f.name, parts = says.split(/%(\d+)/).map((t, i) => (i % 2 ? Number(t) - 1 : t.trim()));
+        for (let i = 0; i < f.params.length; i++) if (!parts.includes(i)) parts.push(i);
+        const order = parts.filter((p) => typeof p === 'number');
+        if (order.some((p, i) => p !== i)) err(f.node, `names.${f.name}: %1 … %${f.params.length} 은(는) 하나씩 차례대로 적습니다 ('${says}')`);
+        const fixed = { copyable: false, assemble: false };
+        const label = { ...parts.filter((p, i) => p !== '' || !i).reduceRight((next, p) => (typeof p === 'number'
+            ? { ...B(f.bools[p] ? 'function_field_boolean' : 'function_field_string', [B(`${f.bools[p] ? 'boolean' : 'string'}Param_${f.paramIds[p]}`, []), next]), ...fixed }
+            : { ...B('function_field_label', [p, next]), ...fixed }), null) };
+        label.assemble = true;
         const header = B(f.value ? 'function_create_value' : 'function_create', f.value ? [label, null, null, retBlock] : [label, null], [blocks]);
         header.x = 50; header.y = 30;
         if (about) header.comment = memo(about);
@@ -1091,8 +1042,12 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
         else if (h.event === 'clone') hat = B('when_clone_start', [null]);
         else if (h.event === 'click') hat = B('mouse_clicked', [null]);
         else if (h.event === 'clickEnd') hat = B('mouse_click_cancled', [null]);
-        else if (h.event === 'objectClick') hat = B('when_object_click', [null]);
+        else if (h.event === 'objectClick') {
+            hat = B('when_object_click', [null]);
+            if (!asIs && info[h.object]?.clear) warn(h.node, `on('objectClick', '${h.object}', ...): a text box without a background is only clicked on its letters: use button(...), or give it a bgColor`);
+        }
         else if (h.event === 'objectClickEnd') hat = B('when_object_click_canceled', [null]);
+        else if (/^h-+$/.test((SHAPES[h.event.slice(6)]?.kind ?? '') + SHAPES[h.event.slice(6)]?.places) && h.event.startsWith('block:')) hat = B(h.event.slice(6), [...SHAPES[h.event.slice(6)].places].map(() => null));
         else if (h.event.startsWith('key:')) hat = B('when_some_key_pressed', [null, String(keyOf(h.node, h.event.slice(4)))]);
         else if (h.event.startsWith('msg:')) { received.add(h.event.slice(4)); hat = B('when_message_cast', [null, messageId(h.event.slice(4))]); }
         else err(h.node, `unknown event '${h.event}' (start, scene, clone, click, clickEnd, objectClick, objectClickEnd, key:space, msg:name)`);
@@ -1109,11 +1064,11 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
     // back in the first scene, 'start' does not come again
     const back = calledIn(ast.body).find((n) => (n.callee.name === 'scene' && scenes[n.arguments[0]?.value] === Object.values(scenes)[0]) || n.callee.name === 'prevScene');
     if (back && Object.keys(scenes).length > 1) {
-        const lost = [...new Set(handlers.filter((h) => h.event === 'start' && info[h.object]?.first && h.node !== empty[0]?.[1] && !handlers.some((k) => k.object === h.object && k.event === 'scene')).map((h) => h.object))];
+        const lost = [...new Set(handlers.filter((h) => h.event === 'start' && h.object !== 'thumbnail_' && info[h.object]?.first && h.node !== empty[0]?.[1] && !handlers.some((k) => k.object === h.object && k.event === 'scene')).map((h) => h.object))];
         if (lost.length) warn(back, `back in the first scene, on('start') of ${lost.join(', ')} does not run again: on(['start', 'scene'], '${lost[0]}', ...) runs both times`);
     }
     for (const [m, node] of sent) if (!received.has(m)) warn(node, `broadcast('${m}'): no on('msg:${m}', ...) receives it`);
-    for (const h of handlers) if (h.event.startsWith('msg:') && !sent.has(h.event.slice(4))) warn(h.node, `on('${h.event}', ...): nothing broadcasts '${h.event.slice(4)}'`);
+    for (const h of handlers) if (h.event.startsWith('msg:') && !sent.has(h.event.slice(4)) && !/^msg:\$(SCROLL|FILE)$/.test(h.event)) warn(h.node, `on('${h.event}', ...): nothing broadcasts '${h.event.slice(4)}'`);
     if (errors.length) throw new CompileErrors(errors.sort((a, b) => a.line - b.line));
 
     const variables = [];
@@ -1127,20 +1082,22 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
         shown.add(label);
         labels.set(n, label);
     }
-    const entryName = (n) => labels.get(n) ?? n;
+    const entryName = (n) => labels.get(n) ?? names[n] ?? n;
+    for (const n of Object.keys(names)) if (!globals.has(n) && !lists.has(n) && !funcs.has(n)) warnings.push({ line: 0, message: `names.${n}: 그런 변수, 리스트, 함수가 없습니다` });
     // (a start value or list item of exactly true / false would come back a boolean in tessvm: see txt)
-    for (const [name, g] of globals) if (/^(true|false)$/i.test(String(g.init))) throw new Error(`${name}: a start value of true / false reads as a boolean in tessvm`);
-    for (const [name, l] of lists) if (l.init.some(v => /^(true|false)$/i.test(String(v)))) throw new Error(`${name}: an item true / false reads as a boolean in tessvm`);
+    if (!asIs) for (const [name, g] of globals) if (/^(true|false)$/i.test(String(g.init))) throw new Error(`${name}: a start value of true / false reads as a boolean in tessvm`);
+    if (!asIs) for (const [name, l] of lists) if (l.init.some(v => /^(true|false)$/i.test(String(v)))) throw new Error(`${name}: an item true / false reads as a boolean in tessvm`);
     for (const [name, g] of globals) variables.push({ name: entryName(name), id: g.id, value: g.init, variableType: 'variable', visible: false, isCloud: false, isRealTime: false, cloudDate: false, object: g.object || null, x: 0, y: 0 });
-    for (const [name, l] of lists) variables.push({ name: entryName(name), id: l.id, value: 0, variableType: 'list', visible: false, isCloud: false, isRealTime: false, cloudDate: false, object: null, x: 0, y: 0, width: 100, height: 120,
+    for (const [name, l] of lists) variables.push({ name: entryName(name), id: l.id, value: 0, variableType: 'list', visible: false, isCloud: false, isRealTime: false, cloudDate: false, object: l.object || null, x: 0, y: 0, width: 100, height: 120,
         array: l.init.map((v, i) => ({ id: `${l.id}_${i}`, data: v })) });
     variables.sort((a, b) => (use.get(b.id) || 0) - (use.get(a.id) || 0));
     return {
-        warnings, hidden: [...labels.values()], passed, linesOfHidden: [...labels].map(([n, label]) => [label, globals.get(n).line ?? 0]),
+        warnings, hidden: [...labels.values()], passed, texts: [...funcs.values()].filter((f) => f.texts.size).map((f) => f.name), linesOfHidden: [...labels].map(([n, label]) => [label, globals.get(n).line ?? 0]),
         blockLines, srcLines: src.split(String.fromCharCode(10)),
         use: (name) => use.get((globals.get(name) || lists.get(name) || {}).id) || 0,
         variables, functions: outFunctions, objectScripts,
         messages: [...messages.entries()].map(([name, id]) => ({ id, name })),
+        ownNames: Object.fromEntries([...globals, ...lists].filter(([n]) => entryName(n) !== n).map(([n, v]) => [v.id, n])),
         listIdOf: (n) => lists.get(n).id, varIdOf: (n) => globals.get(n).id, consts,
         stats: { globals: globals.size, lists: lists.size, functions: funcs.size, handlers: handlers.length },
     };

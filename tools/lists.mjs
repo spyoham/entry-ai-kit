@@ -2,7 +2,7 @@
 // `SCORES.sort()` becomes a call of a function made for that list (정렬_SCORES), which goes behind the work's own
 // code, and a start value like Array(200).fill(0) is worked out while building. Text in, text out: the lines of
 // the source keep their numbers. Part of the Entry AI kit. Made by spyoham.
-import * as acorn from 'acorn';
+import { acorn } from './need.mjs';
 import { visit } from './lower.mjs';
 
 const loop = (l, body) => `    for (let i = 1; i <= ${l}.length; i++) { ${body} }\n`;

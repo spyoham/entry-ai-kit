@@ -17,6 +17,7 @@ import path from 'node:path';
 import url from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { checkCredit, ROOT } from './credit.mjs';
+import { keep } from './history.mjs';
 
 /** the text of the changes -> [{ file, old, now, line }] */
 export function readChanges(text) {
@@ -128,9 +129,10 @@ if (process.argv[1] && import.meta.url === url.pathToFileURL(path.resolve(proces
     if (wrong.length) fail(wrong);
     const r = applyChanges(path.resolve(target), changes, { whole: args.includes('--whole') });
     if (r.wrong.length) fail(r.wrong);
+    keep(path.resolve(target));         // (what was changed by hand since the last time is not lost either)
     for (const [f, t] of r.files) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, t); }
     console.log(`바꿈: ${[...r.files.keys()].map((f) => path.relative(path.resolve(target), f)).join(', ')} (${changes.length}곳)`);
-    if (args.includes('--no-check') || !fs.existsSync(path.join(target, 'work.mjs'))) process.exit(0);
+    if (args.includes('--no-check') || !fs.existsSync(path.join(target, 'work.mjs'))) { keep(path.resolve(target)); process.exit(0); }
     const run = (tool, ...more) => spawnSync(process.execPath, [path.join(ROOT, 'tools', tool), target, ...more], { stdio: 'inherit' }).status ?? 1;
     const code = run('check.mjs', ...args.filter((a) => a.startsWith('--') && !['--no-check', '--whole', '--entry'].includes(a)));
     process.exit(code || !args.includes('--entry') ? code : run('entry.mjs'));

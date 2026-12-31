@@ -59,12 +59,72 @@ const TRY = {
         t.frames(30);
         same(t.get('lit'), 3, '다시 듣기의 끝');
     } },
+    글자: { test: (t, same) => {
+        t.seconds(1.4);
+        same([t.object('title').clones.length, t.object('word').clones.length], [4, 4], '첫 줄');
+        t.seconds(0.9);
+        same(t.object('word').clones.map((c) => [c.costume, Math.round(c.size)]).length, 4, '둘째 줄');
+        t.seconds(2);
+        same([t.object('title').clones.length, t.object('word').clones.length], [4, 0], '모두 나감');
+    } },
+    박자: { objects: [dot('note'), back()], test: (t, same) => {
+        t.seconds(1.48).press('d', 3).seconds(0.45).press('f', 3);
+        same([t.get('combo'), t.get('score') >= 150, t.list('DONE').slice(0, 2)], [2, true, [1, 1]], '때맞춰 누름');
+        t.seconds(2.5);
+        same([t.get('combo'), t.list('DONE').slice(2), t.get('judge')], [0, [2, 2, 2, 2], '놓침'], '놓침');
+    } },
+    카메라: { objects: [dot('hero', ', visible: true'), dot('tree'), "...[1, 2].map((n) => sprite('hill' + n, { pictures: [pic.rect(484, 200, '#345')] }))", back()], test: (t, same) => {
+        t.press('right', 400);
+        same([t.get('hx'), Math.round(t.get('CAM_X')), Math.round(t.object('hero').x)], [1600, 660, 940], '따라가다 끝에서 멈춤');
+        t.set('hx', 0).frames(90).hold('z').frames(40);
+        same([t.get('CAM_ZOOM'), Math.round(t.object('hero').size / 10)], [2, 8], '확대');
+        const [a, b] = ['hill1', 'hill2'].map((n) => t.object(n).x);
+        same(Math.abs(Math.abs(a - b) - 480) < 0.01, true, '이어지는 배경');
+        const was = t.get('CAM_X');
+        t.press('space', 2).frames(2);
+        same(Math.abs(t.get('CAM_X') - was) > 0.1, true, '흔들림');
+        t.hold('z').frames(60);
+        same(Math.abs(t.get('CAM_X') - was) < 0.5, true, '잦아듦 ' + (t.get('CAM_X') - was));
+    } },
+    '1인칭': { test: (t, same) => {
+        t.frames(3).press('up', 200);
+        same([t.get('px'), t.get('py') < 1.3 && t.get('py') > 1.1], [1.5, true], '아래 벽까지 걸음 ' + t.get('py'));
+        t.set('look', 0).frames(4);
+        same(t.object('room_things').clones.filter((c) => c.visible).length, 1, '보이는 유령');
+        t.press('space', 2).frames(3).press('space', 2).frames(3);
+        same([t.list('HP'), t.get('alive')], [[2, 0], 1], '두 번 맞힘');
+        t.set('px', 6.5).set('py', 1.5).set('look', 90).frames(3).press('e', 3);
+        same(t.list('TILES')[2 * 10 + 6], 0, '문이 열림');
+        t.set('px', 1.5).set('py', 1.5).set('look', 0).set('HP', [2, 2]).set('GX', [6, 3.5]).set('GY', [1.5, 1.6]).frames(3);
+        const seen = t.vm.displayList.filter((e) => e.isClone && e.visible).map((e) => e.scaleX);      // (the last one stands in front)
+        same([seen.length, seen[1] > seen[0]], [2, true], '가까운 것이 앞에 ' + seen);
+    } },
+    땅: { test: (t, same) => {
+        t.frames(10);
+        const w = (k) => t.get(k);
+        for (let n = 0; n < 420 && !w('got'); n += 3) {              // a pilot who flies to the nearest balloon
+            const G = ['GX', 'GY', 'GZ'].map((k) => t.list(k)), i = G[0].map((g, k) => [Math.hypot(g - w('px'), G[2][k] - w('pz')), k]).sort((a, b) => a[0] - b[0])[0][1];
+            const turn = ((((Math.atan2(G[0][i] - w('px'), G[2][i] - w('pz')) * 180) / Math.PI - w('yaw')) % 360) + 540) % 360 - 180, h = G[1][i] - w('py');
+            t.hold(...(turn > 6 ? ['right'] : turn < -6 ? ['left'] : []), ...(h > 0.7 ? ['up'] : h < -0.7 ? ['down'] : [])).frames(3);
+        }
+        same([w('got'), t.object('hud').text, w('py') > 1.5], [1, '풍선 1 / 6', true], '풍선까지 날아감');
+        t.hold('down').frames(120);
+        same(w('py') < 8 && w('py') > 1.4, true, '땅에 부딪히지 않음 ' + w('py'));
+        same(t.object('pen').fills > 30, true, '그려진 땅 ' + t.object('pen').fills);
+    } },
+    '길 찾기': { test: (t, same) => {
+        t.frames(5);
+        same(t.get('left') > 20, true, '먼 길 ' + t.get('left'));
+        let n = 0;
+        while (!t.get('caught') && n < 900) { t.frames(5); n += 5; }
+        same([t.get('caught'), n > 200], [1, true], '찾아옴 ' + n);
+    } },
 };
 
 export async function checkRecipes() {
     const text = fs.readFileSync(path.join(ROOT, 'docs/09-만드는-법.md'), 'utf8').replace(/\r\n/g, '\n');
     const bad = [];
-    let ran = 0, main = '';                     // main: the last code for main.js, on which a table of numbers is tried
+    let ran = 0, main = '', whole = '';                     // main: the last code for main.js, on which a table of numbers is tried
     for (const section of text.split(/^(?=## )/m).slice(1)) {
         const word = section.match(/^## ([^:]+)/)[1];
         for (const [, kind, code] of section.matchAll(/```js ?(\w*)\n([\s\S]*?)```/g)) {
@@ -72,6 +132,7 @@ export async function checkRecipes() {
             const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'entry-ai-kit-'));
             try {
                 if (kind === 'test') { new Function('t', code); ran++; continue; }
+                if (kind === 'whole') { whole = code; continue; }          // work.mjs, all of it: for the piece of main.js after it
                 if (kind === 'work') {
                     fs.writeFileSync(path.join(dir, 'p.mjs'), `import { pic, mix } from ${JSON.stringify(KIT)};\n${code}`);
                     const { pictures } = await import(url.pathToFileURL(path.join(dir, 'p.mjs')).href);
@@ -83,7 +144,8 @@ export async function checkRecipes() {
                 if (!o) { bad.push(`${word}: 시험이 없음`); continue; }
                 if (kind !== 'tune') main = code;
                 fs.writeFileSync(path.join(dir, 'main.js'), `${main}\n${o.more ?? ''}\n`);
-                fs.writeFileSync(path.join(dir, 'work.mjs'), `import { sprite, textBox, pic, notes } from ${JSON.stringify(KIT)};\nexport default { name: 'x', scenes: ${JSON.stringify(o.scenes ?? ['장면 1'])}, people: ${JSON.stringify(o.people ?? {})}, objects: [${o.objects.join(', ')}] };\n`);
+                if (whole) { fs.writeFileSync(path.join(dir, 'work.mjs'), whole.replace("'../../tools/kit.mjs'", JSON.stringify(KIT))); whole = ''; }
+                else fs.writeFileSync(path.join(dir, 'work.mjs'), `import { sprite, textBox, pic, notes } from ${JSON.stringify(KIT)};\nexport default { name: 'x', scenes: ${JSON.stringify(o.scenes ?? ['장면 1'])}, people: ${JSON.stringify(o.people ?? {})}, objects: [${o.objects.join(', ')}] };\n`);
                 const built = await buildWork(dir, { out: path.join(dir, 'x.ent') });
                 const run = new Run(await loadEnt(built.file), { trace: true });
                 if (kind === 'tune') {

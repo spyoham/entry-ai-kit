@@ -312,6 +312,20 @@ function solid3(q) {
     if (r < z * 0.12) {
         // 멀리 있는 것: 덩어리 안에서는 원근이 없다고 보고 싸게
         let k = FOC3 / z;
+        if ((Math.abs(x) + Math.abs(y)) * r * k > z * 0.6) {
+            // 화면 가장자리에서는 덩어리의 앞뒤가 옆으로도 어긋나 보임: 축을 그만큼 기울임 (안 하면 이웃한 덩어리 사이가 벌어짐)
+            let u = x / z;
+            let w = y / z;
+            let za = I3ZA[i];
+            let zb = I3ZB[i];
+            let zc = I3ZC[i];
+            xa = xa - u * za;
+            xb = xb - u * zb;
+            xc = xc - u * zc;
+            ya = ya - w * za;
+            yb = yb - w * zb;
+            yc = yc - w * zc;
+        }
         x = x * k;
         y = y * k;
         if (Math.abs(x) > 250 + r * k) { return; }

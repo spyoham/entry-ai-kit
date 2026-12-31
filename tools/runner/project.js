@@ -3,6 +3,7 @@
  */
 import { canonical, madeValue } from './helpers.js';
 import { parseScript } from './compiler.js';
+import { loadRows } from './table.js';
 
 export function parseFont(font) {
     const parts = String(font ?? '').trim().split(/\s+/).filter(Boolean);
@@ -84,8 +85,9 @@ export function loadModel(project, opts = {}) {
     const variables = (project.variables ?? []).map((v) => variableModel(v, tess));
     const globals = variables.filter((v) => !v.object && (v.type === 'variable' || v.type === 'slide'));
     const lists = variables.filter((v) => !v.object && v.type === 'list');
-    const timer = variables.find((v) => v.type === 'timer') ?? null;
-    const answer = variables.find((v) => v.type === 'answer') ?? null;
+    // (the editor always saves these two; Entry makes them, hidden, where a file has none)
+    const timer = variables.find((v) => v.type === 'timer') ?? variableModel({ id: 'timer', name: '초시계', variableType: 'timer', x: 134, y: -70 }, tess);
+    const answer = variables.find((v) => v.type === 'answer') ?? variableModel({ id: 'answer', name: '대답', variableType: 'answer', x: 150, y: -100 }, tess);
 
     const targets = (project.objects ?? []).map((raw, index) => {
         const sprite = raw.sprite ?? {};
@@ -129,8 +131,9 @@ export function loadModel(project, opts = {}) {
     const tables = (project.tables ?? []).map((t) => ({
         id: String(t.id),
         name: String(t.name ?? ''),
-        fields: (t.fields ?? []).map(String),
-        rows: (t.data ?? []).map((row) => (Array.isArray(row) ? row.slice() : (row?.value ?? []).slice())),
+        fields: (t.fields ?? []).slice(),
+        rows: loadRows(t.data, (t.fields ?? []).length),
+        charts: Array.isArray(t.chart) ? t.chart : [], // what the "open chart" block shows
     }));
 
     return {

@@ -21,7 +21,7 @@ export const bodyOf = (s) => (!s ? [] : s.type === 'BlockStatement' ? s.body : [
 
 /** for (;;): a round of it gives the frame up by itself */
 export const forever = (s) => s.type === 'ForStatement' && !s.init && !s.test && !s.update;
-const isNext = (s) => s?.type === 'ExpressionStatement' && s.expression.type === 'CallExpression' && s.expression.callee.name === 'nextFrame';
+export const isNext = (s) => s?.type === 'ExpressionStatement' && s.expression.type === 'CallExpression' && s.expression.callee.name === 'nextFrame';
 /**
  * The body of a for (;;) without the nextFrame() at the end of a round (or right before a continue): with it a round would
  * take two frames, and nobody means that. told: the calls that were left out
@@ -213,7 +213,7 @@ export function writeOut(ast, { fail, consts = new Set(), values = {} }) {
             case 'BinaryExpression': {
                 const a = told(n.left), b = told(n.right);
                 if (a === undefined || b === undefined) return undefined;
-                switch (n.operator) { case '+': return a + b; case '-': return a - b; case '*': return a * b; case '/': return a / b; case '%': return a % b; }
+                switch (n.operator) { case '+': return a + b; case '-': return a - b; case '*': return a * b; case '/': return a / b; case '%': return a - b * Math.floor(a / b); }
             }
         }
         return undefined;

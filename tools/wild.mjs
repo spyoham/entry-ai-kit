@@ -2,7 +2,8 @@
 // stops it. check.mjs does this with every work after its test. The same seed always plays the same.
 // Part of the Entry AI kit. Made by spyoham.
 import { Run } from './run.mjs';
-import { KEYS } from './builtins.mjs';
+import { KEYS, known } from './builtins.mjs';
+import { SHAPES } from './blocks.mjs';
 
 const parsed = (x) => (typeof x === 'string' ? JSON.parse(x) : x);
 const NAMES = new Map(Object.entries(KEYS).map(([k, v]) => [v, k]));
@@ -25,17 +26,15 @@ export function listens(project) {
     };
     for (const o of project.objects) walk(parsed(o.script), o.id);
     for (const f of project.functions) walk(parsed(f.content), null);
-    return { keys: [...keys].filter((k) => k > 0), mouse, clicked };
+    return { keys: [...keys].filter(known), mouse, clicked };
 }
 
 /** One play. -> { run, frames, last: what was done last, slow: ms a frame took at its worst } */
-export function play(project, { seed, seconds, tessvm, trace = false, heard }) {
-    const run = new Run(project, { seed, tessvm, trace });
+export function play(project, { seed, seconds, tessvm, trace = false, heard, names, run = new Run(project, { seed, tessvm, trace, names }), last = [], until = () => false }) {
     const { vm } = run;
     let s = (seed * 7919 + 13) >>> 0;
     const random = () => { s = (Math.imul(s, 1103515245) + 12345) >>> 0; return ((s >>> 8) & 0xffffff) / 16777216; };
     const pick = (list) => list[Math.floor(random() * list.length)];
-    const last = [];
     const did = (text) => { last.push(text); if (last.length > 4) last.shift(); };
     const place = () => {
         const seen = vm.targets.filter((t) => t.sceneId === vm.sceneId).flatMap((t) => [t.entity, ...t.clones]).filter((e) => e.visible && Math.abs(e.x) < 240 && Math.abs(e.y) < 135);
@@ -45,8 +44,8 @@ export function play(project, { seed, seconds, tessvm, trace = false, heard }) {
     };
     const end = seconds * vm.fps;
     run.frames(2);
-    while (vm.running && vm.frame < end) {
-        if (vm.askToken) { const text = pick(TYPED); did(`"${text}" 라고 대답`); vm.submitAnswer(text); run.frames(2); continue; }
+    while (vm.running && vm.frame < end && !until()) {
+        if (vm.askToken) { const text = pick(TYPED); did(`"${text}" 라고 대답`); run.answer(text); run.frames(2); continue; }
         const r = random();
         if (heard.keys.length && (r < 0.5 || (!heard.mouse && r < 0.9))) {
             const keys = random() < 0.25 && heard.keys.length > 1 ? [...new Set([pick(heard.keys), pick(heard.keys)])] : [pick(heard.keys)];
@@ -77,7 +76,7 @@ export async function wild(built, load, { plays = 5, seconds = 40, patience = 50
     const began = performance.now();
     let done = 0;
     for (let seed = 1; seed <= plays && (seed === 1 || performance.now() - began < patience); seed++) {
-        const o = { seed, seconds, tessvm, heard };
+        const o = { seed, seconds, tessvm, heard, names: built.names };
         const { run } = play(project, o);
         done++;
         for (const n of run.ran) ran.add(n);
@@ -88,9 +87,9 @@ export async function wild(built, load, { plays = 5, seconds = 40, patience = 50
             problems.push(`${(t.costs.length / t.vm.fps).toFixed(1)}초째, 마지막에 한 일: ${again.last.join(' → ')}\n    ${t.explained(built)[0] ?? run.errors[0]}`);
         }
         for (const m of run.missing) if (!told.has(m)) { told.add(m); problems.push(`없는 소리를 냄 (아무 소리도 안 남): ${m}`); }
-        for (const [type] of run.vm.unknown) if (!told.has(type)) { told.add(type); problems.push(`모르는 블록 ${type}`); }
+        for (const [type] of run.vm.unknown) if (!told.has(type) && !SHAPES[type]?.group) { told.add(type); problems.push(`모르는 블록 ${type}`); }
         const costs = run.costs.slice().sort((a, b) => a - b), usual = costs[Math.floor(costs.length * 0.9)] ?? 0, limit = 1000 / run.vm.fps;
-        if (usual > limit * 1.2 && !told.has('slow')) { told.add('slow'); hints.push(`마구 눌러 볼 때 느려짐: 한 프레임에 ${Math.round(usual)} ms (한도 ${Math.round(limit)} ms), 많이 쓰는 곳: ${run.costOf.slice().sort((a, b) => b.ms - a.ms).slice(0, 3).map((c) => c.name).join(', ')}`); }
+        if (usual > limit * 1.2 && !told.has('slow') && !run.forFaster) { told.add('slow'); hints.push(`마구 눌러 볼 때 느려짐: 한 프레임에 ${Math.round(usual)} ms (한도 ${Math.round(limit)} ms), 많이 쓰는 곳: ${run.costOf.slice().sort((a, b) => b.ms - a.ms).slice(0, 3).map((c) => c.name).join(', ')}`); }
         for (const id of run.vm.tooManyClones ?? []) if (!told.has('clones ' + id)) { told.add('clones ' + id); hints.push(`마구 눌러 볼 때 오브젝트 ${id}의 복제본이 360개를 넘음`); }
     }
     return { plays: done, seconds, problems, hints, ran };

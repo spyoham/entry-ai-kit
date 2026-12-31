@@ -45,12 +45,23 @@ export function makeTar(files) {
     return Buffer.concat(parts);
 }
 
+const FILLED = { x: 0, y: 0, movable: null, deletable: 1, emphasized: false, readOnly: null, copyable: true, assemble: true };
+/** blocks without what Entry fills in by itself when it opens a work: the code is a third as large and opens faster */
+export function slim(b) {
+    if (Array.isArray(b)) return b.map(slim);
+    if (!b || typeof b !== 'object' || typeof b.type !== 'string' || b.type === 'comment') return b;
+    const out = {};
+    for (const [k, v] of Object.entries(b)) if (!((k in FILLED && v === FILLED[k]) || ((k === 'statements' || k === 'extensions') && Array.isArray(v) && !v.length))) out[k] = k === 'params' || k === 'statements' ? slim(v) : v;
+    return out;
+}
+const slimText = (t) => { try { return JSON.stringify(slim(JSON.parse(t))); } catch { return t; } };
+
 /**
  * objects: front to back. Each: { id, name, objectType: 'sprite' | 'textBox', scene (id), pictures: [{ id, name, buf, w, h }],
- *   sounds: [{ id, name, buf, ext, duration }], entity: {...}, text, script, rotateMethod }
+ *   sounds: [{ id, name, buf, ext, duration }], entity: {...}, text, script, rotateMethod, lock, selected (which picture, from 1) }
  * scenes: [{ id, name }]
  */
-export function packEnt(outFile, { name, objects, variables, functions, messages = [], scenes = [{ id: 'sc01', name: '장면 1' }], tables = [], speed = 60 }) {
+export function packEnt(outFile, { name, objects, variables, functions, messages = [], scenes = [{ id: 'sc01', name: '장면 1' }], tables = [], speed = 60, expansionBlocks = [], aiUtilizeBlocks = [], windows = [] }) {
     const files = new Map();
     const store = (buf, kind, ext) => {
         const h = crypto.createHash('sha1').update(buf).digest('hex').slice(0, 32);
@@ -60,33 +71,34 @@ export function packEnt(outFile, { name, objects, variables, functions, messages
     };
     const outObjects = objects.map((o) => {
         const pictures = (o.pictures || []).map((p) => {
-            const { hash, fileurl } = store(p.buf, 'image', 'png');
-            return { id: p.id, dimension: { width: p.w, height: p.h }, filename: hash, name: p.name, imageType: 'png', fileurl };
+            const type = p.type ?? 'png', { hash, fileurl } = store(p.buf, 'image', type);
+            return { id: p.id, dimension: { width: p.w, height: p.h }, filename: hash, name: p.name, imageType: type, fileurl };
         });
         const sounds = (o.sounds || []).map((s) => {
             const { hash, fileurl } = store(s.buf, 'sound', s.ext || 'wav');
             return { id: s.id, name: s.name, fileurl, filename: hash, ext: '.' + (s.ext || 'wav'), duration: s.duration || 1 };
         });
+        const first = pictures[(o.selected ?? 1) - 1] ?? pictures[0];
         const ent = {
             x: 0, y: 0, regX: 0, regY: 0, scaleX: 1, scaleY: 1, rotation: 0, direction: 90, width: 1, height: 1, visible: true, font: 'undefinedpx ',
-            ...(pictures[0] ? { width: pictures[0].dimension.width, height: pictures[0].dimension.height, regX: pictures[0].dimension.width / 2, regY: pictures[0].dimension.height / 2 } : {}),
+            ...(first ? { width: first.dimension.width, height: first.dimension.height, regX: first.dimension.width / 2, regY: first.dimension.height / 2 } : {}),
             ...(o.entity || {}),
         };
         const out = {
             id: o.id, name: o.name, objectType: o.objectType || 'sprite', rotateMethod: o.rotateMethod || 'free', scene: o.scene || scenes[0].id,
-            sprite: { pictures, sounds }, selectedPictureId: pictures[0] ? pictures[0].id : undefined, lock: false,
+            sprite: { pictures, sounds }, selectedPictureId: first?.id, lock: !!o.lock,
             script: JSON.stringify(o.script && o.script.length ? o.script : [[]]), entity: ent,
         };
         if (o.objectType === 'textBox') { out.text = o.text || ''; out.entity.text = o.text || ''; }
         return out;
     });
     const project = {
-        objects: outObjects, scenes, variables, messages, functions, tables, speed,
+        objects: outObjects, scenes, variables: [...variables, ...windows], messages, functions, tables, speed,
         interface: { canvasWidth: 480, menuWidth: 280, object: outObjects[0].id },
-        expansionBlocks: [], aiUtilizeBlocks: [], hardwareLiteBlocks: [], externalModules: [], externalModulesLite: [],
+        expansionBlocks, aiUtilizeBlocks, hardwareLiteBlocks: [], externalModules: [], externalModulesLite: [],
         name, isPracticalCourse: false,
     };
-    files.set('temp/project.json', Buffer.from(JSON.stringify(project)));
+    files.set('temp/project.json', Buffer.from(JSON.stringify({ ...project, objects: project.objects.map((o) => ({ ...o, script: slimText(o.script) })), functions: project.functions.map((f) => ({ ...f, content: slimText(f.content) })) })));
     fs.mkdirSync(path.dirname(path.resolve(outFile)), { recursive: true });
     fs.writeFileSync(outFile, zlib.gzipSync(makeTar(files), { level: 9 }));
     return project;

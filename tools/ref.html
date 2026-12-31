@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>엔트리 AI 키트 참고 자료</title>
+<style>
+  body { margin: 0; background: #2a2f3a; font-family: "Nanum Gothic", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif; }
+  #sheet { display: inline-grid; gap: 8px; padding: 8px; background: #2a2f3a; }
+  figure { margin: 0; }
+  figcaption { color: #fff; font-size: 13px; line-height: 20px; height: 20px; overflow: hidden; white-space: nowrap; }
+  figure canvas, figure img { display: block; width: 480px; height: 270px; }
+</style>
+</head>
+<body>
+<div id="sheet"></div>
+<script type="module">
+// Opens a picture, a video or a piece of music and tells what is in it. Everything is fitted into the stage of
+// Entry: 480 x 270 around the middle, up is +y. Part of the Entry AI kit. Made by spyoham.
+import { beatsOf, cutsOf } from './beats.js';
+
+let media = null, kind = '', W = 0, H = 0, sound = null, length = 0;
+const paper = (w, h) => Object.assign(document.createElement('canvas'), { width: w, height: h });
+const once = (e, name) => new Promise((done, fail) => { e.addEventListener(name, done, { once: true }); e.addEventListener('error', () => fail(new Error('이 파일은 브라우저가 열지 못합니다')), { once: true }); });
+const seek = async (t) => { if (kind !== 'video') return; const to = Math.min(Math.max(0, t), Math.max(0, length - 0.001)); if (Math.abs(media.currentTime - to) < 1e-4 && media.readyState >= 2) return; media.currentTime = to; await once(media, 'seeked'); };
+/** where the picture lies on the stage, in stage pixels times `scale` */
+const fitted = (scale) => { const s = Math.min((480 * scale) / W, (270 * scale) / H); return [(480 * scale - W * s) / 2, (270 * scale - H * s) / 2, W * s, H * s]; };
+function put(scale = 2) { const c = paper(480 * scale, 270 * scale), g = c.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, c.width, c.height); g.imageSmoothingQuality = 'high'; g.drawImage(media, ...fitted(scale)); return c; }
+
+window.ref = {
+    async open(address, type) {
+        const blob = await (await fetch(address)).blob(), at = URL.createObjectURL(blob);
+        kind = type;
+        if (type === 'picture') { media = new Image(); media.src = at; await media.decode(); W = media.naturalWidth || 480; H = media.naturalHeight || 270; return { W, H }; }
+        try { sound = await new OfflineAudioContext(1, 1, 44100).decodeAudioData(await blob.arrayBuffer()); } catch { sound = null; }
+        if (type === 'video') {
+            media = document.createElement('video');
+            media.muted = true; media.preload = 'auto'; media.src = at;
+            await once(media, 'loadeddata');
+            // (a recording of a browser does not say how long it is)
+            if (!Number.isFinite(media.duration)) { media.currentTime = 1e7; await once(media, 'seeked'); }
+            W = media.videoWidth; H = media.videoHeight; length = Number.isFinite(media.duration) ? media.duration : media.currentTime;
+        } else length = sound?.duration ?? 0;
+        return { W, H, length, sound: sound ? { seconds: sound.duration, channels: sound.numberOfChannels } : null };
+    },
+    /** pictures at these times, side by side. grid: lines of the stage's coordinates */
+    async sheet(times, { grid = false, beside = null } = {}) {
+        const sheet = document.getElementById('sheet'), n = times.length * (beside ? 2 : 1), columns = n === 1 ? 1 : beside || n <= 4 ? 2 : 3;
+        sheet.style.gridTemplateColumns = `repeat(${columns}, 480px)`;
+        const add = (name, what) => { const f = document.createElement('figure'), t = document.createElement('figcaption'); t.textContent = name; f.append(t, what); sheet.append(f); };
+        for (const [i, t] of times.entries()) {
+            await seek(t);
+            const c = put(2), g = c.getContext('2d');
+            if (grid) {
+                g.lineWidth = 1; g.font = '16px sans-serif';
+                for (let x = -240; x <= 240; x += 40) { g.strokeStyle = x ? 'rgba(255,255,255,.35)' : 'rgba(255,80,80,.9)'; g.beginPath(); g.moveTo((x + 240) * 2, 0); g.lineTo((x + 240) * 2, 540); g.stroke(); if (x % 80 === 0) { g.fillStyle = '#000a'; g.fillRect((x + 240) * 2 + 2, 520, 44, 20); g.fillStyle = '#fff'; g.fillText(x, (x + 240) * 2 + 5, 536); } }
+                for (let y = -120; y <= 120; y += 40) { g.strokeStyle = y ? 'rgba(255,255,255,.35)' : 'rgba(255,80,80,.9)'; g.beginPath(); g.moveTo(0, (135 - y) * 2); g.lineTo(960, (135 - y) * 2); g.stroke(); g.fillStyle = '#000a'; g.fillRect(0, (135 - y) * 2 - 20, 42, 18); g.fillStyle = '#fff'; g.fillText(y, 3, (135 - y) * 2 - 6); }
+            }
+            add(kind === 'video' ? `${t.toFixed(2)}초${beside ? ' 원본' : ''}` : '', c);
+            if (beside) { const img = new Image(); img.src = beside[i].image; await img.decode(); add(beside[i].name, img); }
+        }
+    },
+    /** how the picture changes: where it is cut, and how much moves in each second */
+    async cuts(step) {
+        const c = paper(64, 36), g = c.getContext('2d', { willReadFrequently: true }), d = [], times = [];
+        let was = null;
+        const look = (t) => {
+            g.drawImage(media, 0, 0, 64, 36);
+            const now = g.getImageData(0, 0, 64, 36).data;
+            if (was) { times.push(t); let s = 0; for (let i = 0; i < now.length; i += 4) s += Math.abs(now[i] - was[i]) + Math.abs(now[i + 1] - was[i + 1]) + Math.abs(now[i + 2] - was[i + 2]); d.push(s / (64 * 36 * 3)); }
+            was = now;
+        };
+        // played fast, looking at a picture every `step` seconds: much sooner done than going to each of them
+        await seek(0);
+        look(0);
+        media.playbackRate = Math.min(16, Math.max(4, length / 12));
+        let next = step;
+        const ended = once(media, 'ended'), watch = (_, m) => { if (m.mediaTime >= next) { look(m.mediaTime); next = m.mediaTime + step * 0.95; } media.requestVideoFrameCallback(watch); };
+        media.requestVideoFrameCallback(watch);
+        await media.play();
+        await ended;
+        media.playbackRate = 1;
+        const move = []; for (let s = 0; s < length; s++) { const part = d.filter((_, i) => times[i] >= s && times[i] < s + 1); move.push(part.length ? Math.round((part.reduce((a, b) => a + b, 0) / part.length) * 10) / 10 : 0); }
+        return { cuts: cutsOf(d).map((i) => Math.round(times[i] * 100) / 100), move };
+    },
+    beats() {
+        if (!sound) return null;
+        const mono = new Float32Array(sound.length);
+        for (let c = 0; c < sound.numberOfChannels; c++) { const x = sound.getChannelData(c); for (let i = 0; i < x.length; i++) mono[i] += x[i] / sound.numberOfChannels; }
+        const r = beatsOf(mono, sound.sampleRate), loud = [];
+        for (let s = 0; s * sound.sampleRate < mono.length; s++) { let e = 0; const a = s * sound.sampleRate, b = Math.min(mono.length, a + sound.sampleRate); for (let i = a; i < b; i++) e += mono[i] * mono[i]; loud.push(Math.sqrt(e / (b - a))); }
+        const top = Math.max(...loud, 1e-6);
+        return { ...r, loud: loud.map((v) => Math.round((v / top) * 9)) };
+    },
+    /** the pixels of the picture at a time, on the stage of 480 x 270 -> base64 of w * h * 4 bytes */
+    async pixels(t) { await seek(t); const d = put(1).getContext('2d').getImageData(0, 0, 480, 270).data; let s = ''; for (let i = 0; i < d.length; i += 8192) s += String.fromCharCode(...d.subarray(i, i + 8192)); return btoa(s); },
+    /** a part of the picture as fine as the source has it: x, y the middle on the stage, w, h its size there. key: a colour that becomes clear */
+    async crop(t, [x, y, w, h], key, near) {
+        await seek(t);
+        const [fx, fy, fw] = fitted(1), s = W / fw, k = Math.min(4, Math.max(1, Math.ceil(s - 0.05))), c = paper(Math.round(w * k), Math.round(h * k)), g = c.getContext('2d');
+        g.imageSmoothingQuality = 'high';
+        g.drawImage(media, (x - w / 2 + 240 - fx) * s, (135 - y - h / 2 - fy) * s, w * s, h * s, 0, 0, c.width, c.height);
+        if (key) {
+            const px = g.getImageData(0, 0, c.width, c.height), d = px.data;
+            for (let i = 0; i < d.length; i += 4) {
+                const off = Math.hypot(d[i] - key[0], d[i + 1] - key[1], d[i + 2] - key[2]);
+                const a = Math.max(0, Math.min(1, (off - near) / near));      // (a soft edge)
+                if (a < 1) { d[i + 3] = Math.round(d[i + 3] * a); if (a > 0) for (let n = 0; n < 3; n++) d[i + n] = Math.max(0, Math.min(255, (d[i + n] - key[n] * (1 - a)) / a)); }
+            }
+            g.putImageData(px, 0, 0);
+        }
+        return { png: c.toDataURL('image/png').split(',')[1], w: c.width, h: c.height, k };
+    },
+};
+</script>
+</body>
+</html>

@@ -52,6 +52,8 @@ const COS = trigTable([[0, 1], [30, S3], [45, S2], [60, 0.5], [90, 0], [120, -0.
 const TAN = trigTable([[0, 0], [30, SQRT3 / 3], [45, 1], [60, SQRT3], [90, Infinity], [120, -SQRT3], [135, -1],
     [150, -SQRT3 / 3], [180, 0], [210, SQRT3 / 3], [225, 1], [240, SQRT3], [270, -Infinity], [300, -SQRT3],
     [315, -1], [330, -SQRT3 / 3], [360, 0]]);
+/** The same tables for the WebAssembly code (wasm.js); a NaN stands for an angle that has no value of its own. */
+export const TRIG_TABLES = [SIN, COS, TAN];
 function trig(table, fn) {
     return (deg) => {
         const a = deg % 360;
@@ -221,7 +223,7 @@ export function makeHelpers({ exact = true, random = Math.random, X = EXACT, tod
     return {
         num, bool, bval, land: (a, b) => a && b, lor: (a, b) => a || b, cv, plusA, plusB, chgA: X.chg, chgB, slide,
         subA: X.sub, mulA: X.mul, divA: X.div, addA: X.add,
-        lget, lset, lins, lrem, lhas, lmiss,
+        lget, lset, lins, lrem, lhas, lmiss, lidx: realIndex,
         randInt, rand: randomOf(true), randB: randomOf(false),
         sin: trig(SIN, Math.sin), cos: trig(COS, Math.cos), tan: trig(TAN, Math.tan),
         fracA: X.frac,

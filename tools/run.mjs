@@ -7,6 +7,8 @@ import { keyCode } from './builtins.mjs';
 import { withCounter, COUNTER, SCALE } from './cost.mjs';
 import { search, actionsOf } from './solve.mjs';
 import { STEPS, moment } from './steps.js';
+import { Samples } from './samples.mjs';
+import { EXP } from './runner/expdata.js';
 
 function seeded(first) {
     let seed = first, s = seed >>> 0;
@@ -31,8 +33,10 @@ export class Run {
     /**
      * start: false makes it ready only (the pictures have to be loaded first: begin() starts it).
      * plays: what solve() found in an earlier run; searching: false only repeats them
+     * names: { id of a variable: its name in the source } where the work shows another one
      */
-    constructor(project, { seed = 1, tessvm = 'auto', host = {}, start = true, plays = [], searching = true, trace = false } = {}) {
+    constructor(project, { seed = 1, tessvm = 'auto', host = {}, start = true, plays = [], searching = true, trace = false, names = {} } = {}) {
+        this.nameOf = (v) => names[v.id] ?? v.name;
         this.plays = plays;
         this.searching = searching;
         this.solved = [];               // what solve() found, for the next run
@@ -51,10 +55,14 @@ export class Run {
         this.seen = new Map();          // what look() found: what -> where
         this.times = [];
         this.costs = [];                // what every frame would take in the real Entry, about, in ms
+        this.spoken = [];        // what was read aloud
+        this.samples = new Samples(EXP.weather.areas, () => (this.vm?.today ? this.vm.today() : new Date()));
         const counted = withCounter(project);
         this.vm = new Vm(counted.project, {
-            mode: 'entry', clock: 'frame', tessvm, random: this.random, spinLimit: 5000, trace,
-            host: { ...host, answer: () => (this.answers.length ? this.answers.shift() : undefined), nickname: () => '시험' },
+            mode: 'entry', clock: 'frame', now: true, tessvm, random: this.random, spinLimit: 5000, trace,
+            host: { ...host, answer: () => (this.answers.length ? this.answers.shift() : undefined), nickname: () => this.samples.told.닉네임 ?? '시험', userId: () => this.samples.told.아이디 ?? 'test',
+                deviceType: () => this.samples.told.기기 ?? 'desktop', touchSupported: () => this.samples.told.기기 === 'mobile' || this.samples.told.기기 === 'tablet',
+                fetchJson: (path, query) => this.samples.fetch(path, query), translate: (from, text, to) => this.samples.translate(from, text, to), detectLanguage: (text) => this.samples.language(text), speak: (e, text) => { this.spoken.push(String(text)); return Samples.spoken(text); } },
         });
         const at = counted.names.map((name, i) => ({ name, i: this.vm.model.globals.findIndex((v) => v.name === COUNTER + i), ms: 0 }));
         this.costOf = at;
@@ -133,13 +141,16 @@ export class Run {
     /** from now on the clock on the wall (dateHour() …) shows this: clock(7, 29, 50), clock('07:29'), clock('2026-12-25 07:29'). A test begins on 2026-01-01 at 9 o'clock */
     clock(...at) { moment(0, ...at); this._do(['clock', at]); return this; }
 
+    /** what Entry's server answers from now on: server({ 날씨: '비', 기온: 3 }) (tools/samples.mjs says what there is; without it something is made up) */
+    server(o) { this._do(['server', o]); return this; }
+
     /** does one thing to the work; note: false when it is only done again */
     _do(what, note = true) {
         const { vm } = this, [name, a, b] = what;
         if (note) this.did.push(what);
         if (name === 'tick') { for (let i = 0; i < a && vm.running; i++) vm.tick(); } else if (name === 'keyDown') vm.keyDown(a); else if (name === 'keyUp') vm.keyUp(a);
         else if (name === 'mouse') vm.mouseMove(a, b); else if (name === 'mouseDown') vm.mouseDown(pick(vm.displayList, vm.mouse.x, vm.mouse.y)); else if (name === 'mouseUp') vm.mouseUp();
-        else if (name === 'answer') { if (vm.askToken && !this.answers.length) vm.submitAnswer(a); else this.answers.push(a); } else if (name === 'clock') vm.epoch = moment(vm.epoch + vm.clockMs, ...a) - vm.clockMs; else if (name === 'set') vm.globalSet[a](b); else if (name === 'list') { vm.lists[a].length = 0; for (const v of b) vm.lists[a].push(plain(v)); }
+        else if (name === 'answer') { if (vm.askToken && !this.answers.length) vm.submitAnswer(a); else this.answers.push(a); } else if (name === 'server') this.samples.set(a); else if (name === 'clock') vm.epoch = moment(vm.epoch + vm.clockMs, ...a) - vm.clockMs; else if (name === 'set') vm.globalSet[a](b); else if (name === 'list') { vm.lists[a].length = 0; for (const v of b) vm.lists[a].push(plain(v)); }
     }
     /** the work from its beginning, everything that was done, then a play: as fast as it goes */
     back(play, actions) {
@@ -212,18 +223,18 @@ export class Run {
 
     _global(name) {
         if (this.places.has(name)) return this.places.get(name);
-        const i = this.vm.model.globals.findIndex((v) => v.name === name);
-        if (i < 0) throw new Error(`전역 변수 ${name} 이 없습니다 (있는 것: ${this.vm.model.globals.map((v) => v.name).filter((n) => !/^임시\d+$/.test(n)).slice(0, 30).join(', ')})` + (this.vm.targets.some((t) => t.model.locals.some((l) => l.name === name)) ? ': 오브젝트 변수입니다. t.object(id).vars 로 읽습니다' : ''));
+        const i = this.vm.model.globals.findIndex((v) => this.nameOf(v) === name);
+        if (i < 0) throw new Error(`전역 변수 ${name} 이 없습니다 (있는 것: ${this.vm.model.globals.map(this.nameOf).filter((n) => !/^임시\d+$/.test(n)).slice(0, 30).join(', ')})` + (this.vm.targets.some((t) => t.model.locals.some((l) => l.name === name)) ? ': 오브젝트 변수입니다. t.object(id).vars 로 읽습니다' : ''));
         this.places.set(name, i);
         return i;
     }
-    get(name) { if (this.vm.model.lists.some((v) => v.name === name)) return this.list(name); return this.vm.globalGet[this._global(name)](); }
+    get(name) { if (this.vm.model.lists.some((v) => this.nameOf(v) === name)) return this.list(name); return this.vm.globalGet[this._global(name)](); }
     /** a variable, or a whole list when the value is an array */
     set(name, value) { this._do(Array.isArray(value) ? ['list', this._list(name), value.slice()] : ['set', this._global(name), value]); return this; }
-    _list(name) { const i = this.vm.model.lists.findIndex((v) => v.name === name); if (i < 0) throw new Error(`리스트 ${name} 이 없습니다 (있는 것: ${this.vm.model.lists.map((v) => v.name).slice(0, 30).join(', ') || '없음'})`); return i; }
+    _list(name) { const i = this.vm.model.lists.findIndex((v) => this.nameOf(v) === name); if (i < 0) throw new Error(`리스트 ${name} 이 없습니다 (있는 것: ${this.vm.model.lists.map(this.nameOf).slice(0, 30).join(', ') || '없음'})`); return i; }
     list(name) { return this.vm.lists[this._list(name)].map(plain); }
     /** the variables of the object itself (rock$y -> y) */
-    _vars(e) { return Object.fromEntries(e.target.model.locals.map((l, i) => [l.name.replace(/^[^$]+\$/, ''), e.v?.[i]])); }
+    _vars(e) { return Object.fromEntries(e.target.model.locals.map((l, i) => [this.nameOf(l).replace(/^[^$]+\$/, ''), e.v?.[i]])); }
     _entity(e, id) {
         return { id, x: round(e.x), y: round(e.y), visible: e.visible, size: round(e.getSize()), rotation: round(e.rotation), direction: round(e.direction),
             costume: e.picture?.name ?? null, text: e.text, says: e.dialog?.text ?? null, strokes: e.brushLayer?.count ?? 0, fills: e.paintLayer?.count ?? 0, stamps: e.stamps.length, vars: this._vars(e) };
@@ -235,7 +246,7 @@ export class Run {
         return { ...this._entity(t.entity, id), clones: t.clones.map((c) => this._entity(c, id)) };
     }
     get errors() {
-        const list = (e) => { const i = this.vm.lists.indexOf(e.list); return i < 0 ? '리스트' : '리스트 ' + this.vm.model.lists[i].name; };
+        const list = (e) => { const i = this.vm.lists.indexOf(e.list); return i < 0 ? '리스트' : '리스트 ' + this.nameOf(this.vm.model.lists[i]); };
         const hint = (m) => (/Maximum call stack/.test(m) ? m + ' (재귀가 너무 깊음)' : m || '(엔트리가 멈추는 오류)');
         return [...this.kept, ...this.vm.errors].map((e) => `오브젝트 ${e.target || '?'}: ` + (e.does ? (e.list ? `${list(e)}에 없는 ${short(round(e.index), 20)}번째${e.does} (길이 ${e.length})` : `리스트에 없는 번째${e.does}`) : hint(e.message)));
     }
@@ -253,9 +264,12 @@ export class Run {
     log(...a) { console.log('  [test]', ...a); return this; }
 
     /** quiet: names of variables and lists that are not the work's own (parts, models, hidden ones) */
+    /** the work asks whether an extension that runs works faster is there ($ACCEL, $TESSVM) */
+    get forFaster() { return this.vm.model.globals.some((v) => /^\$(ACCEL|TESSVM)$/.test(v.name)); }
     summary({ all = false, quiet = [], added = [] } = {}) {
         const skip = new Set(all ? [] : quiet);
         for (const v of this.vm.model.globals) if (v.name.startsWith(COUNTER)) skip.add(v.name);
+        const nameOf = this.nameOf;
         const vm = this.vm;
         const out = [];
         const sorted = this.costs.slice().sort((a, b) => a - b);
@@ -263,13 +277,13 @@ export class Run {
         const ms = (v) => (v < 10 ? v.toFixed(1) : v.toFixed(0));
         out.push(`실행: ${this.frame}프레임 (${(this.frame / vm.fps).toFixed(1)}초), ${vm.running ? '도는 중' : '멈춤'}, 살아 있는 스크립트 ${vm.liveThreads()}개`);
         const limit = 1000 / vm.fps;
-        out.push(`실제 엔트리에서의 어림: 한 프레임에 보통 ${ms(usual)} ms, 가장 무거울 때 ${ms(sorted.at(-1) ?? 0)} ms (한도 ${ms(limit)} ms)` + (usual > limit ? ` → 초당 ${Math.max(1, Math.round(1000 / (usual * 1.1)))}프레임쯤으로 느립니다. AGENTS.md 의 "Speed" 대로 줄입니다` : usual > limit * 0.7 ? ' → 한도 안: 이 컴퓨터에서는 괜찮고 느린 컴퓨터에서는 조금 끊길 수 있음' : (sorted.at(-1) ?? 0) > limit ? ' → 괜찮음 (한도를 넘은 것은 잠깐)' : ''));
+        out.push(`실제 엔트리에서의 어림: 한 프레임에 보통 ${ms(usual)} ms, 가장 무거울 때 ${ms(sorted.at(-1) ?? 0)} ms (한도 ${ms(limit)} ms)` + (usual > limit ? ` → 초당 ${Math.max(1, Math.round(1000 / (usual * 1.1)))}프레임쯤으로 느립니다. ${this.forFaster ? '작품이 엔트리 가속기나 tessvm을 바라고 있으니, 소개 글에 그것이 있어야 한다고 적습니다 (그 빠르기는 node tools/preview.mjs 로 봅니다)' : 'AGENTS.md 의 "Speed" 대로 줄입니다'}` : usual > limit * 0.7 ? ' → 한도 안: 이 컴퓨터에서는 괜찮고 느린 컴퓨터에서는 조금 끊길 수 있음' : (sorted.at(-1) ?? 0) > limit ? ' → 괜찮음 (한도를 넘은 것은 잠깐)' : ''));
         const total = this.costOf.reduce((s, c) => s + c.ms, 0);
         if (all || usual > limit * 0.7) out.push('  많이 쓰는 곳: ' + this.costOf.filter((c) => c.ms > total * 0.02).sort((a, b) => b.ms - a.ms).slice(0, all ? 20 : 6).map((c) => `${c.name} ${Math.round((c.ms / total) * 100)}%`).join(', '));
         if (vm.scenes.length > 1) out.push(`장면: ${vm.scenes.find((s) => s.id === vm.sceneId)?.name}`);
-        const globals = vm.model.globals.map((v, i) => [v.name, vm.globalGet[i]()]).filter(([n]) => !skip.has(n));
+        const globals = vm.model.globals.map((v, i) => [nameOf(v), vm.globalGet[i]()]).filter(([n]) => !skip.has(n));
         if (globals.length) out.push('변수: ' + globals.map(([n, v]) => `${n}=${short(round(v), 30)}`).join(', '));
-        vm.model.lists.forEach((v, i) => skip.has(v.name) || out.push(`리스트 ${v.name}: ${vm.lists[i].length}개` + (vm.lists[i].length ? ` [${vm.lists[i].slice(0, 8).map((x) => short(round(x), 16)).join(', ')}${vm.lists[i].length > 8 ? ', …' : ''}]` : '')));
+        vm.model.lists.forEach((v, i) => skip.has(nameOf(v)) || out.push(`리스트 ${nameOf(v)}: ${vm.lists[i].length}개` + (vm.lists[i].length ? ` [${vm.lists[i].slice(0, 8).map((x) => short(round(x), 16)).join(', ')}${vm.lists[i].length > 8 ? ', …' : ''}]` : '')));
         // what is on the stage now; the other scenes and what the kit put in only with --all
         const here = vm.targets.filter((t) => all || (t.sceneId === vm.sceneId && !added.includes(t.id))), most = all ? Infinity : 24, left = vm.targets.length - Math.min(here.length, most);
         out.push(`오브젝트 (앞에서 뒤로${left ? `, ${left}개는 다른 장면이거나 키트의 것: --all` : ''}):`);

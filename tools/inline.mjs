@@ -12,7 +12,7 @@
 // a `let` inside it becomes a local of the calling function. Arguments are
 // pasted as they are, so pass names and constants, not expressions with effects.
 // Macros may call macros. The definitions are removed from the output.
-import * as acorn from 'acorn';
+import { acorn } from './need.mjs';
 
 const isMacroName = (n) => /^M_/.test(n);
 

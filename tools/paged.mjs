@@ -4,7 +4,7 @@
 // becomes N plain lists X1..XN of PAGE items each. The compiler rewrites every
 // X[i], X[i] = v, X.push(v), X.length into the helpers below; hot loops use the
 // run helpers, which find the page once per run instead of once per item.
-import * as acorn from 'acorn';
+import { acorn } from './need.mjs';
 
 // (PAGE can be made small for tests: every page boundary then gets crossed)
 export const PAGE = Number(process.env.EJS_PAGE || 5000);

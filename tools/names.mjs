@@ -2,7 +2,7 @@
 // worked out. A call like that becomes a call of a small function that goes through the names it can be:
 //   function 눌렸나(이름) { let v = 0; if (이름 == 'z' && key('z')) { v = 1; } ... return v; }
 // Part of the Entry AI kit. Made by spyoham.
-import * as acorn from 'acorn';
+import { acorn } from './need.mjs';
 import { visit } from './lower.mjs';
 import { KEYS } from './builtins.mjs';
 

@@ -12,17 +12,35 @@
 const M = new Float64Array(12); // two inverse transforms
 const BOX = new Float64Array(8);
 
-/** Local rectangle of an entity: its registration point and size. */
-function regOf(e) {
-    return e.type === 'textBox' ? [e.width / 2, e.height / 2] : [e.regX, e.regY];
+/**
+ * What others touch of a text box, from its position (y down): [left, top, right, bottom], or null when nothing is written.
+ * That is where its letters are (`host.textBounds`, text.js); without somebody who knows letters, or as tessvm has it, the box.
+ */
+function textRect(e) {
+    const vm = e.target.vm;
+    if (vm.host.textBounds && !vm.tessvm) return vm.host.textBounds(e);
+    const left = e.lineBreak || e.textAlign === 0 ? -e.width / 2 : e.textAlign === 1 ? 0 : -e.width;
+    return [left, -e.height / 2, left + e.width, e.height / 2];
 }
 
-/** Bounding box of an entity on the stage: [minX, minY, maxX, maxY] written at `at`. */
+/** Bounding box of an entity on the stage: [minX, minY, maxX, maxY] written at `at` (the wrong way round, so that nothing overlaps it, when there is nothing). */
 export function boundsOf(e, out = BOX, at = 0) {
     const r = (e.rotation * Math.PI) / 180;
     const cos = Math.cos(r);
     const sin = Math.sin(r);
-    const [rx, ry] = regOf(e);
+    let x0 = -e.regX;
+    let y0 = -e.regY;
+    let x1 = e.width - e.regX;
+    let y1 = e.height - e.regY;
+    if (e.type === 'textBox') {
+        const rect = textRect(e);
+        if (rect === null) {
+            out[at] = out[at + 1] = Infinity;
+            out[at + 2] = out[at + 3] = -Infinity;
+            return out;
+        }
+        [x0, y0, x1, y1] = rect;
+    }
     const a = cos * e.scaleX;
     const b = sin * e.scaleX;
     const c = -sin * e.scaleY;
@@ -32,8 +50,8 @@ export function boundsOf(e, out = BOX, at = 0) {
     let maxX = -Infinity;
     let maxY = -Infinity;
     for (let k = 0; k < 4; k++) {
-        const px = (k & 1 ? e.width : 0) - rx;
-        const py = (k & 2 ? e.height : 0) - ry;
+        const px = k & 1 ? x1 : x0;
+        const py = k & 2 ? y1 : y0;
         const x = e.x + a * px + c * py;
         const y = -e.y + b * px + d * py;
         if (x < minX) minX = x;
@@ -48,12 +66,13 @@ export function boundsOf(e, out = BOX, at = 0) {
     return out;
 }
 
-/** Inverse transform (stage -> picture pixels) of an entity, six numbers written at `at`. */
+/** Inverse transform (stage -> picture pixels; of a text box: units from its position) of an entity, six numbers written at `at`. */
 function inverseOf(e, at) {
     const r = (e.rotation * Math.PI) / 180;
     const cos = Math.cos(r);
     const sin = Math.sin(r);
-    const [rx, ry] = regOf(e);
+    const rx = e.regX; // (0 for a text box)
+    const ry = e.regY;
     const sx = e.scaleX || 1e-9;
     const sy = e.scaleY || 1e-9;
     // local = S^-1 R^-1 (p - t) + reg
@@ -69,7 +88,7 @@ function alphaAt(e, at, x, y) {
     const lx = M[at] * x + M[at + 1] * y + M[at + 4];
     const ly = M[at + 2] * x + M[at + 3] * y + M[at + 5];
     if (lx < 0 || ly < 0 || lx >= e.width || ly >= e.height) return 0;
-    const mask = e.type === 'textBox' ? null : e.picture?.mask;
+    const mask = e.picture?.mask;
     if (!mask) return 1;
     const mx = Math.floor((lx / e.width) * mask.w);
     const my = Math.floor((ly / e.height) * mask.h);
@@ -115,10 +134,11 @@ export function touchesWall(e, which, threshold) {
     return w ? touchesRect(e, w[0], w[1], w[2], w[3], threshold) : false;
 }
 
-/** Bounding boxes only (text boxes). */
+/** Bounding boxes only (when one of the two is a text box). In Entry they touch as soon as their edges meet. */
 export function boxesOverlap(a, b) {
     boundsOf(a, BOX, 0);
     boundsOf(b, BOX, 4);
+    if (!a.target.vm.tessvm) return BOX[0] <= BOX[6] && BOX[4] <= BOX[2] && BOX[1] <= BOX[7] && BOX[5] <= BOX[3];
     return BOX[0] < BOX[6] && BOX[4] < BOX[2] && BOX[1] < BOX[7] && BOX[5] < BOX[3];
 }
 
@@ -145,6 +165,15 @@ export function touchesEntity(a, b, threshold) {
 /** Whether a point of the stage (y up, as the mouse reports it) lies on a visible pixel of the entity. */
 export function hitsPoint(e, x, y) {
     inverseOf(e, 0);
+    if (e.type === 'textBox') {
+        // without a background only the letters themselves are there: beside them one clicks what lies behind
+        const drawn = e.target.vm.host.textInk;
+        if (drawn) return drawn(e, x, y);
+        const lx = M[0] * x - M[1] * y + M[4];
+        const ly = M[2] * x - M[3] * y + M[5];
+        const left = e.lineBreak || e.textAlign === 0 ? -e.width / 2 : e.textAlign === 1 ? 0 : -e.width;
+        return lx >= left && lx < left + e.width && ly >= -e.height / 2 && ly < e.height / 2;
+    }
     return alphaAt(e, 0, x, -y) > 0;
 }
 

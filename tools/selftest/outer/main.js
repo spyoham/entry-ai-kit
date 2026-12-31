@@ -1,5 +1,5 @@
 const SIDES = ['left', 'right'];
-const STEP = 10;
+const STEP = 10, WEST = (1 - 8) % 3;                  // (음수의 나머지: 만들 때 셈해도 돌 때와 같게)
 let word = '', last = 0, side = 0, sum = 0, begun = 0, started = 0, came = 0;
 // 글자 키마다 하나씩
 for (const k of 'abcdefghijklmnopqrstuvwxyz') { on(`key:${k}`, 'typed', function () { word = `${word}${k}`; write(word); }); }
@@ -20,8 +20,11 @@ on('start', 'own', function () { started += 1; });
 on('scene', 'own', function () { came += 1; });
 on('scene', 'sky2', function () { word = '둘째'; });
 // 크기: stretchTo 는 되풀이해도 어긋나지 않고, 복제본의 처음 크기는 복제될 때의 크기
-let SIZES = [];
+let SIZES = [], RESTS = [];
 on('start', 'leaf', function () {
+    let seven = 0 - 7;
+    RESTS.push(WEST); RESTS.push(-7 % 3); RESTS.push(seven % 3); RESTS.push(mod(seven, 3));
+    for (let i = -7; i <= -7; i++) { RESTS.push(i % 3); }
     for (let i = 1; i <= 30; i++) { stretchTo(i * 3, 110 - i); }
     stretchTo(50, 200);
     SIZES.push(size());

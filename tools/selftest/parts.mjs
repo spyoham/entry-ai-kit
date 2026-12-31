@@ -6,7 +6,7 @@ import { Run } from '../check.mjs';
 import { model, packModels, tilemap } from '../kit.mjs';
 import { validateModel } from './solid.mjs';
 
-function start(src, { data = {}, consts = {}, nameArgs } = {}) {
+export function start(src, { data = {}, consts = {}, nameArgs } = {}) {
     const { chunks } = partsFor(src, [...Object.keys(consts), ...Object.keys(data)]);
     const lists = Object.keys(data).map((k) => `let ${k} = [];`).join('');
     const p = compileProgram([lists + src + chunks.map((c) => c.text).join('\n')], { objects: ['o'], consts, nameArgs });
@@ -32,6 +32,10 @@ const MATH = {
     clamp: [all(1).map(([v]) => [v, -2, 5]), (v, a, b) => Math.min(b, Math.max(a, v))],
     lerp: [U.map((t) => [-4, 10, t]), (a, b, t) => a + (b - a) * t],
     approach: [[[0, 10, 3], [9, 10, 3], [10, -5, 4], [-4, -5, 4], [2, 2, 1]], (v, t, s) => (Math.abs(t - v) <= s ? t : v + Math.sign(t - v) * s)],
+    gcd: [[[12, 18], [7, 13], [0, 5], [100, 75], [-12, 8], [1071, 462]], (a, b) => { let m = Math.abs(a), n = Math.abs(b); while (n) [m, n] = [n, m % n]; return m; }],
+    lcm: [[[4, 6], [7, 13], [0, 5], [21, 6]], (a, b) => { let m = a, n = b; while (n) [m, n] = [n, m % n]; return a && b ? a * b / m : 0; }],
+    isPrime: [[...Array(60).keys(), 97, 91, 121, 7919, 7917, 2.5, -7].map((n) => [n]), (n) => { if (n < 2 || n % 1) return 0; for (let i = 2; i * i <= n; i++) if (n % i === 0) return 0; return 1; }],
+    root: [[[27, 3], [16, 4], [2, 2], [-8, 3], [10, 5]], (v, n) => (v < 0 ? -Math.pow(-v, 1 / n) : Math.pow(v, 1 / n))],
     angleDiff: [[[10, 350], [350, 10], [0, 90], [90, 0], [-170, 170], [720, 45]], (a, b) => wrap(b - a)],
     easeIn: [U.map((t) => [t]), null], easeOut: [U.map((t) => [t]), null], easeInOut: [U.map((t) => [t]), null], easeBack: [U.map((t) => [t]), null], easeBounce: [U.map((t) => [t]), null],
 };
@@ -42,6 +46,7 @@ const TEXT = {
     }],
     pad: [[[7, 3], [123, 2], [0, 4], [45, 5]], (n, w) => String(n).padStart(w, '0')],
     clock: [[[0], [5], [65], [600], [3599.7]], (s) => `${Math.floor(s / 60)}:${String(Math.floor(s) % 60).padStart(2, '0')}`],
+    big: [[[0], [9999], [10000], [12345], [123456789], [300000000], [98765432109876]], (n) => { const u = ['', '만', '억', '조'], g = []; for (let v = n; v > 0; v = Math.floor(v / 10000)) g.push(v % 10000); const k = g.length - 1; return k < 1 ? String(n) : `${g[k]}${u[k]}${g[k - 1] ? ` ${g[k - 1]}${u[k - 1]}` : ''}`; }],
     comma: [[[0], [999], [1000], [1234567], [-45000], [100000]], (n) => n.toLocaleString('en-US')],
 };
 
@@ -92,7 +97,7 @@ export async function checkParts() {
     out.push(['부품 tile: 4000걸음 동안 벽에 박히지 않음', run.errors[0] ?? (run.get('bad') || run.get('far') || !(run.get('hits') > 200) ? `박힘 ${run.get('bad')}, 어긋남 ${run.get('far')}, 닿음 ${run.get('hits')}` : null)]);
 
     // ---- 3D: the solids are closed and face outward; a point put on the screen is found again by the mouse
-    const solids = { box: model.box(1, 2, 3, '#ff0000'), lathe: model.lathe([[0, 0], [1, 0.4], [0.7, 1.5], [0, 2]], '#00ff00'), cylinder: model.cylinder(1, 2, '#ff0000'), cone: model.cone(1, 2, '#ff0000'), vase: model.lathe([[1, 0], [0.4, 1], [0.8, 2]], '#ff0000'), actor: model.actor('a', { round: true }).a_body, sphere: model.sphere(1, '#ff0000'), prism: model.prism([[0, 0], [2, 0], [2, 1], [1, 2], [0, 2]], 1, '#ff0000'), turned: model.box(1, 2, 3, '#ff0000').turn(30, 20, 50).scale(2, 1, 1).at(3, 1, 2) };
+    const solids = { torus: model.torus(1, 0.3, '#ff0000'), rings: model.torus(1, 0.4, ['#ff0000', '#ffffff'], { sides: 9, round: 5 }), tube: model.tube(1, 0.6, 2, '#ff0000'), dome: model.dome(1, '#ff0000'), capsule: model.capsule(0.4, 1.8, '#ff0000'), pill: model.capsule(0.5, 1, '#ff0000'), pyramid: model.pyramid(2, 1.5, '#ff0000'), wedge: model.wedge(1, 1, 3, '#ff0000'), stairs: model.stairs(2, 1, 3, '#ff0000'), box: model.box(1, 2, 3, '#ff0000'), lathe: model.lathe([[0, 0], [1, 0.4], [0.7, 1.5], [0, 2]], '#00ff00'), cylinder: model.cylinder(1, 2, '#ff0000'), cone: model.cone(1, 2, '#ff0000'), vase: model.lathe([[1, 0], [0.4, 1], [0.8, 2]], '#ff0000'), actor: model.actor('a', { round: true }).a_body, sphere: model.sphere(1, '#ff0000'), prism: model.prism([[0, 0], [2, 0], [2, 1], [1, 2], [0, 2]], 1, '#ff0000'), turned: model.box(1, 2, 3, '#ff0000').turn(30, 20, 50).scale(2, 1, 1).at(3, 1, 2) };
     const holes = Object.entries(solids).map(([n, m]) => { const p = validateModel(m); return p ? `${n}: ${p}` : null; }).filter(Boolean);
     out.push(['모델: 면이 바깥을 보고 틈이 없음', holes[0] ?? null]);
     const packed = packModels({ ...model.actor('man'), car: model.car(), tree: model.tree() });

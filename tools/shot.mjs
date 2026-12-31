@@ -1,7 +1,7 @@
 // Runs a work in a real browser (the Chrome or Edge already on this computer, without a window)
 // and saves a picture of the stage, so that what the work draws can be looked at.
 //   node tools/shot.mjs works/<name> [--seconds 3] [--keys right,space] [--click x,y] [--out file.png]
-// Needs the optional package playwright-core (npm install).
+// Needs the optional package playwright-core (need.mjs fetches it).
 // Part of the Entry AI kit. Made by spyoham.
 import path from 'node:path';
 import fs from 'node:fs';

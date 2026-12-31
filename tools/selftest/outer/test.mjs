@@ -2,6 +2,7 @@ export default function (t) {
     t.frames(5);
     t.expect(t.get('begun') === 1 && t.get('started') === 1 && t.get('came') === 0, `시작: ${t.get('begun')} ${t.get('started')} ${t.get('came')}`);
     t.expect(t.list('SIZES').join() === '55,50,25,25,100,100', '크기: ' + t.list('SIZES').join());
+    t.expect(t.list('RESTS').join() === '2,2,2,2,2', '음수의 나머지: ' + t.list('RESTS').join());
     for (const k of ['q', 'a', '2', 'space']) t.press(k, 2).frames(3);
     t.expect(t.get('word') === 'qa<2><space>', '글자 키: ' + t.get('word')).expect(t.object('typed').text === 'qa<2><space>', '글상자: ' + t.object('typed').text);
     t.click('pad3').frames(3).click('pad4').frames(3);

@@ -1,19 +1,20 @@
 // The browser that is already on this computer (Chrome, Edge), without a window.
 // Part of the Entry AI kit. Made by spyoham.
+import { driver } from './need.mjs';
 
 let kept = null;        // one browser does for all that a tool does
 
-/** -> { browser } or { why } (what to tell the person). Give it back with letGo() */
-export async function openBrowser(args = []) {
-    if (!args.length && kept?.isConnected()) return { browser: kept };
-    let chromium;
-    try { ({ chromium } = await import('playwright-core')); } catch { return { why: 'playwright-core 가 없습니다 (npm install 을 다시 합니다)' }; }
+/** -> { browser } or { why } (what to tell the person). Give it back with letGo(). shown: with a window, for the person */
+export async function openBrowser(args = [], shown = false) {
+    if (!args.length && !shown && kept?.isConnected()) return { browser: kept };
+    const chromium = await driver();
+    if (!chromium) return { why: 'playwright-core 가 없습니다 (이 폴더에서 npm install 을 다시 합니다)' };
     for (const channel of ['chrome', 'msedge', 'chromium']) {
         try {
-            const browser = await chromium.launch({ channel, headless: true, args: ['--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required',
+            const browser = await chromium.launch({ channel, headless: !shown, args: ['--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required',
             // a page that is not seen would be slowed down (and put on the slow cores of the processor)
             '--disable-renderer-backgrounding', '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows', '--disable-features=UseEcoQoSForBackgroundProcess', ...args] });
-            if (!args.length) kept = browser;
+            if (!args.length && !shown) kept = browser;
             return { browser };
         } catch { /* the next one */ }
     }

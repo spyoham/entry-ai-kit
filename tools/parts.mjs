@@ -4,11 +4,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import url from 'node:url';
-import * as acorn from 'acorn';
+import { acorn } from './need.mjs';
 import { visit } from './lower.mjs';
 import { BUILTINS } from './builtins.mjs';
 import { MATH_PARTS } from './ejs.mjs';
 
+/** a tilemap of the work declares these itself: the camera's parts then use those */
+const SHARED = new Set(['CAM_X', 'CAM_Y']);
 const DIR = path.join(path.dirname(url.fileURLToPath(import.meta.url)), 'parts');
 let index = null;
 
@@ -55,7 +57,7 @@ export function partsFor(src, given = []) {
     const clash = new Set();
     const take = (name, by) => {
         if (need.has(name) || !parts.has(name) || Object.hasOwn(BUILTINS, name)) return;
-        if (own.has(name)) { if (by) clash.add(`${name} (${by})`); return; }
+        if (own.has(name)) { if (by && !SHARED.has(name)) clash.add(`${name} (${by})`); return; }
         need.add(name);
         for (const u of parts.get(name).uses) if (u !== name) take(u, name);
     };

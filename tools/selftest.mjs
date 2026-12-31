@@ -20,8 +20,15 @@ import { checkGuide } from './selftest/guide.mjs';
 import { checkSolve } from './selftest/solve.mjs';
 import { checkRecipes } from './selftest/recipes.mjs';
 import { checkHints } from './selftest/hints.mjs';
+import { checkImport } from './selftest/import.mjs';
+import { checkKeep } from './selftest/keep.mjs';
+import { checkPublish } from './selftest/publish.mjs';
+import { checkRef } from './selftest/ref.mjs';
+import { checkRooms } from './selftest/rooms.mjs';
+import { checkLand } from './selftest/land.mjs';
+import { SHAPES } from './blocks.mjs';
 
-const PARTS = 7;
+const PARTS = 8;
 const only = process.argv.includes('--part') ? Number(process.argv[process.argv.indexOf('--part') + 1]) : 0;
 checkCredit({ quiet: only > 0 });
 if (!only) {
@@ -80,16 +87,16 @@ if (part(1)) {
 }
 
 // ---- small works that run in real Entry too (node tools/entry.mjs tools/selftest/clones)
-for (const [n, id, what] of [[1, 'clones', '복제본에 넘긴 값이 제자리에 감'], [1, 'lists', '리스트를 통째로 다루기, 펼쳐 쓰는 반복, 빈 글로 시작하는 변수'], [7, 'extras', '단추, 밀대, 효과, 말 상자, 저절로 들어가는 소리'], [7, 'names', '계산한 이름의 키, 오브젝트, 장면, 신호, 소리'], [7, 'typing', '묻고 답하기, 엔트리와 같은 차례의 무작위 수'], [7, 'outer', '바깥 반복과 이어 붙인 이름, 첫 장면의 시작']]) {
+for (const [n, id, what] of [[3, 'more', '테이블, 서버에 묻는 블록, 보이는 이름, 이름 없는 블록과 나머지 함수'], [1, 'clones', '복제본에 넘긴 값이 제자리에 감'], [1, 'lists', '리스트를 통째로 다루기, 펼쳐 쓰는 반복, 빈 글로 시작하는 변수'], [7, 'extras', '단추, 밀대, 효과, 말 상자, 저절로 들어가는 소리'], [7, 'names', '계산한 이름의 키, 오브젝트, 장면, 신호, 소리'], [7, 'typing', '묻고 답하기, 엔트리와 같은 차례의 무작위 수'], [7, 'outer', '바깥 반복과 이어 붙인 이름, 첫 장면의 시작']]) {
     if (!part(n)) continue;
     const dir = path.join(ROOT, 'tools/selftest', id);
-    const run = new Run(await loadEnt((await buildWork(dir, { out: path.join(os.tmpdir(), `entry-ai-kit-${id}.ent`) })).file));
+    const b = await buildWork(dir, { out: path.join(os.tmpdir(), `entry-ai-kit-${id}.ent`) }), run = new Run(await loadEnt(b.file), { names: b.names });
     (await import(url.pathToFileURL(path.join(dir, 'test.mjs')).href)).default(run);
     ok(!run.failed.length && !run.errors.length && !run.missing.length, what + [...run.failed, ...run.errors, ...run.missing].map((x) => '\n     ' + x).join(''));
 }
 
 // ---- changes to files, pictures of models, and what AGENTS.md says
-for (const check of { 2: [checkEdit, checkGuide], 3: [checkSolve], 4: [checkHints], 5: [checkViews], 7: [checkRecipes] }[only] ?? []) for (const [name, problem] of await check()) ok(!problem, name + (problem ? ': ' + problem : ''));
+for (const check of { 2: [checkEdit, checkGuide], 3: [checkSolve, checkRef, checkRooms, checkLand], 4: [checkHints, checkKeep, checkPublish], 5: [checkViews], 7: [checkRecipes], 8: [checkImport] }[only] ?? []) for (const [name, problem] of await check()) ok(!problem, name + (problem ? ': ' + problem : ''));
 
 // ---- 4. mistakes are told with their place
 if (part(6)) {
@@ -137,7 +144,7 @@ for (const [i, id] of fs.readdirSync(path.join(ROOT, 'works')).sort().entries())
         const run = new Run(await loadEnt(b.file));
         const test = path.join(dir, 'test.mjs');
         if (fs.existsSync(test)) { const log = console.log; console.log = () => {}; try { await (await import(url.pathToFileURL(test).href)).default(run); } finally { console.log = log; } } else run.frames(180);
-        const problems = [...run.errors, ...run.failed, ...new Set(run.vm.unknown.map(([t]) => '모르는 블록 ' + t))];
+        const problems = [...run.errors, ...run.failed, ...new Set(run.vm.unknown.filter(([t]) => !SHAPES[t]?.group).map(([t]) => '모르는 블록 ' + t))];
         ok(problems.length === 0, `works/${id} (블록 ${b.stats.blocks}, ${run.frame}프레임)` + (problems.length ? ': ' + problems.join(' | ') : ''));
     } catch (e) { ok(false, `works/${id}: ${e.message}`); }
 }

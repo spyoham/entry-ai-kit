@@ -62,28 +62,27 @@ class BridgeVariable {
     /** The list as tessvm keeps it: an array of { data }. A copy; assign a new one to change the list. */
     get array() {
         if (!this.isList) return [];
-        return this.vm.lists[this.index].map((data) => ({ data }));
+        return Array.from(this.vm.listItems(this.index), (data) => ({ data }));
     }
     set array(items) {
         if (!this.isList || !Array.isArray(items)) return;
-        const list = this.vm.lists[this.index];
-        list.length = 0;
-        for (let i = 0; i < items.length; i++) list.push(fit(items[i], this.type));
+        this.vm.fillList(this.index, items.map((x) => fit(x, this.type)));
         this.touch();
     }
     /** The items themselves. */
     get values() {
+        if (this.isList) this.vm.gpu?.give(this.index);
         return this.isList ? this.vm.lists[this.index] : undefined;
     }
     /** Something outside changed the list in place. */
     touch() {
-        if (this.isList) this.seen = this.vm.lists[this.index].slice();
+        if (this.isList) this.seen = this.vm.listItems(this.index).slice();
         this.count++;
         this.vm.monitorVersion++;
     }
     get revision() {
         if (this.isList) {
-            const list = this.vm.lists[this.index];
+            const list = this.vm.listItems(this.index);
             const seen = this.seen;
             let changed = !seen || seen.length !== list.length;
             for (let i = 0; !changed && i < list.length; i++) if (list[i] !== seen[i]) changed = true;

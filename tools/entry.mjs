@@ -2,6 +2,7 @@
 // there, runs its test.mjs with a clock that counts frames, then lets it run by itself and measures the
 // speed. Nothing is saved or sent: requests that would change something are stopped.
 //   node tools/entry.mjs works/<name> [--seconds 4] [--no-test] [--keys right,space]
+//   node tools/entry.mjs works/<name> --open       opens it in a window for the person to play and to look at the blocks
 // Writes out/<name>-엔트리.png (the pictures the test takes, and the blocks). Needs the internet.
 // Part of the Entry AI kit. Made by spyoham.
 import fs from 'node:fs';
@@ -27,7 +28,7 @@ let built;
 try { built = await buildWork(args.find((a, i) => !a.startsWith('--') && !['--seconds', '--keys'].includes(args[i - 1]))); } catch (e) { report(e); }
 const { project, files } = await readEnt(new Uint8Array(fs.readFileSync(built.file)), (b) => new Uint8Array(zlib.gunzipSync(b)));
 const testFile = path.join(built.dir, 'test.mjs');
-const hasTest = fs.existsSync(testFile) && !args.includes('--no-test');
+const open = args.includes('--open'), hasTest = fs.existsSync(testFile) && !args.includes('--no-test');
 
 // the pictures and sounds of the work get addresses that are answered from the .ent
 const assets = new Map();
@@ -40,11 +41,11 @@ for (const o of project.objects) for (const [list, kind] of [[o.sprite.pictures,
     a.fileurl = a.thumbUrl = HERE + name;
 }
 
-const { browser, why } = await openBrowser();
+const { browser, why } = await openBrowser(open ? ['--start-maximized'] : [], open);
 if (!browser) { console.error(why); process.exit(2); }
 let code = 0;
 try {
-    const context = await browser.newContext({ viewport: { width: 1500, height: 900 }, bypassCSP: true, locale: 'ko-KR' });
+    const context = await browser.newContext({ viewport: open ? null : { width: 1500, height: 900 }, bypassCSP: true, locale: 'ko-KR' });
     const page = await context.newPage();
     await page.route('**/*', (route) => {
         const q = route.request();
@@ -66,18 +67,25 @@ try {
     await page.waitForFunction(() => typeof Entry !== 'undefined' && Entry.variableContainer && Entry.playground?.object && Entry.isLoadProject === true, null, { timeout: 90000 });
     await page.waitForTimeout(1500);
 
-    const loaded = await page.evaluate(async ({ project, here }) => {
+    const loaded = await page.evaluate(async ({ project, here, open }) => {
         const { load } = await import(here + 'entry-page.js');
-        return load(project);
-    }, { project, here: HERE });
+        return load(project, open);
+    }, { project, here: HERE, open });
     for (const w of loaded.problems) console.log('  ' + w);
     if (loaded.problems.length) code = 1;
+    if (open) {
+        await page.locator('.tooltipGuide .close').click({ timeout: 2000 }).catch(() => {});      // (what the site shows somebody new)
+        console.log('창에서 시작하기를 누르면 됩니다. 창을 닫으면 끝납니다. 여기서는 저장되지 않습니다(저장: 파일을 만들기 화면에서 열거나 node tools/help.mjs 올리기)');
+        await new Promise((r) => { page.on('close', r); browser.on('disconnected', r); });
+        await letGo(browser);
+        process.exit(code);
+    }
     console.log(`불러옴: 오브젝트 ${loaded.objects}개, 블록 ${loaded.blocks}개`);
 
     const shots = [];
     let busy = null;
     if (hasTest) {
-        const r = await page.evaluate(async ({ here, seed, plays }) => (await import(here + 'entry-page.js')).test(here + 'test.mjs', seed, plays), { here: HERE, seed: 1, plays: await plays(built, testFile) ?? [] });
+        const r = await page.evaluate(async ({ here, seed, names, plays }) => (await import(here + 'entry-page.js')).test(here + 'test.mjs', { seed, names, plays }), { here: HERE, seed: 1, names: built.names, plays: await plays(built, testFile) ?? [] });
         shots.push(...r.shots);
         for (const l of r.logs) console.log('  [test] ' + l);
         const tell = (title, list) => { if (list.length) { code = 1; console.log(title); for (const x of list) console.log('  ' + x); } };
@@ -136,6 +144,9 @@ function clock() {
     const real = { setTimeout, clearTimeout, setInterval, clearInterval, Date, now: performance.now.bind(performance), raf: window.requestAnimationFrame.bind(window), caf: window.cancelAnimationFrame.bind(window) };
     const k = { held: false, time: 0, base: 0, perf: 0, list: [], id: 1e8, real };
     window.__clock = k;
+    // what Entry asks its server for the weather, translations …: entry-page.js answers
+    const get = window.fetch.bind(window);
+    window.fetch = (u, o) => window.__answers?.(String(u)) ?? get(u, o);
     const add = (fn, ms, every, rest) => { const t = { id: ++k.id, at: k.time + Math.max(0, Number(ms) || 0), every: every ? Math.max(1, Number(ms) || 1) : 0, fn: () => fn(...rest) }; k.list.push(t); return t.id; };
     const drop = (id) => { k.list = k.list.filter((t) => t.id !== id); };
     window.setTimeout = (fn, ms, ...rest) => (k.held && typeof fn === 'function' ? add(fn, ms, false, rest) : real.setTimeout.call(window, fn, ms, ...rest));

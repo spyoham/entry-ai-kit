@@ -4,20 +4,20 @@
 
 This folder makes works for **Entry (playentry.org)**, the Korean block-coding site: games, tools, simulations, stories, instruments. The user says "make me ○○"; you write the code in a small JavaScript (EJS), the tools turn it into blocks (`.ent`), run it and take pictures, and you hand over the file. The user is usually a student, not a programmer: run the commands yourself and **answer in the user's language (usually Korean), in plain words**.
 
-**This file is enough for most works. Do not read `docs/`, `tools/` or other works.** When something is missing: `node tools/help.mjs <word>` for a function (`help.mjs tileMoveX ask timer`) or for how a thing is made: `격자` boards, puzzles · `이야기` dialogue, endings · `시뮬레이션` many things that live on their own · `판` levels, maps · `물리` · `음악` · `그림` · `3d` · `느림` speed · `갈래` what each kind of game needs.
+**This file is enough for most works. Do not read `docs/`, `tools/` or other works.** When something is missing: `node tools/help.mjs <word>` for a function (`help.mjs tileMoveX ask timer`) or for how a thing is made: `격자` boards, puzzles · `이야기` dialogue, endings · `시뮬레이션` many things that live on their own · `판` levels, maps · `물리` · `음악` · `그림` · `3d` · `카메라` a world larger than the stage, zoom, shaking · `1인칭` rooms seen from inside, FPS · `땅` hills to fly, drive or walk over in 3D · `길 찾기` foes that find the way · `글자` letters that move one by one, lyrics · `박자` going with a song · `느림` speed · `갈래` what each kind of game needs · `테이블` data tables, charts · `날씨` weather, translating, reading aloud · `공유` values everyone who plays shares (records, chat) · `나머지` every other block of Entry · `가속기` works for the browser extensions that run Entry faster.
 
 **Every command you run sends the whole conversation again, so work in few, big steps**: write all files and check them in one command, fix everything a check tells in one `edit`, never print a file you wrote yourself, never rewrite a file to change a few lines. **Long planning is paid for again with every later command too**: decide quickly, write a rough first version at once and let the check and the pictures find what is wrong. Do not work out levels, paths or numbers in your head.
 
 ## Steps
 
-0. Only when there is no `node_modules/`: `npm install` and `node tools/selftest.mjs` (must end with "모두 통과"; Node 18+).
+0. Needs Node 18+ and Chrome or Edge; the first tool fetches its packages by itself. Something does not work: `node tools/doctor.mjs`.
 1. Decide what the person does, what happens, what is seen and heard, how it ends. Do not ask about a one-line request; tell your choices at the end.
 2. Write the three files of a new folder in **one** command: `edit` makes the folder, writes them and runs the check. The example below is a whole small work, **made the way yours should be**: a title, buttons, drawn pictures, a background, effects, sounds, "again". Nothing above `=======` means the **whole file** (new, or written anew): to put lines in, repeat the line before them above `=======`.
    Only when the wish is nearly one of these, start from a copy (`node tools/new.mjs <name> "보이는 이름" --from hop`, it prints the files): `hop` platformer with a following camera · `maze` levels as text maps, keys, a door, guards · `kick3d` live 3D, people, a ball · `planet` a 3D object turned by dragging · `cube` own 3D with the pen.
 3. The check (every `edit` runs it at its end; alone: `node tools/check.mjs works/<name>`) builds, runs `test.mjs`, takes the pictures, plays at random and estimates the speed. Mistakes come all at once with their lines. Fix them with `edit`: only the changed lines, or a piece of a line, enough of it to be found once; as many places and files as you like. If one is not found nothing is written and you see what is there. Go on until "결과: 통과"; what it lists under "볼 것" is worth fixing too.
 4. **Look at `out/<name>.png`** (every `t.shot` on one sheet), opened **in the same message as the command that makes it** (two tool calls at once: saves a turn): things that overlap, are hidden or cut, point the wrong way or hang in the air, empty corners, a dull screen. A passing test does not see these. Make it look good, not only right.
 5. When done, once: `node tools/entry.mjs works/<name>` (or `--entry` behind the name in the last `edit`: goes on to it when the check passes) runs the same test in the **real Entry** editor (random numbers come out the same) and measures the speed while it plays (20-60 s, needs the internet, does not log in or save anything).
-6. Tell the user: the file `out/<name>.ent`, the controls, what you checked and what you could not, and how to open it (엔트리 만들기 → 위쪽 파일 아이콘 → 오프라인 작품 불러오기). To let them try: `node tools/preview.mjs works/<name>`.
+6. Tell the user: the file `out/<name>.ent`, the controls, what you checked and what you could not, and how to open it (엔트리 만들기 → 위쪽 파일 아이콘 → 오프라인 작품 불러오기). To let them try, in the background: `node tools/preview.mjs works/<name>`, or in a window of the real Entry: `node tools/entry.mjs works/<name> --open`.
 
 ```
 node tools/edit.mjs works/stars <<'E'
@@ -124,12 +124,18 @@ E
 ```
 (PowerShell 5.1 breaks Korean in pipes: write the changes to a file and use `--file changes.txt`.)
 
+**When the user has more than a wish**
+- A work of their own (`.ent`) to change: `node tools/import.mjs file.ent works/<name>` (`help.mjs 가져오기`). A long work: `node tools/show.mjs works/<name>` the outline with lines, with names behind it only their code. Do not read long files whole.
+- "It was better before": every `edit` and check is kept. `node tools/history.mjs works/<name>` lists them, a number behind it brings that state back.
+- A video, picture or song to go by: `node tools/ref.mjs file` shows what happens when, places, colours, the beat (`help.mjs 참고`).
+- A thumbnail: `node tools/thumb.mjs works/<name>` (`help.mjs 썸네일`). To save it on the site, **only when asked**: `help.mjs 올리기`; never ask for a password. It does not save, too large: `help.mjs 용량`.
+
 ## Rules
 
 - Never say it is done before the check passes. Tell what is left as it is.
 - Do not change `tools/` (unless the user asks). Works go under `works/`, one folder each.
 - Do not copy the name, characters or pictures of someone else's game; make a new one of the same kind.
-- Impossible: AI / hardware / extension blocks, shared (server) variables, data tables. Say so and offer something else.
+- Impossible: hardware, AI models of one's own. Blocks for the camera and the microphone can be made but not checked here. Say so and offer something else.
 - People open the blocks: names that say what they are (Korean is fine), one job for each function, Korean `//` comments (they become memos on the blocks).
 
 ## Language
@@ -170,9 +176,9 @@ Values: `rand(a, b)` (whole, b too) `mod(a, b)` `idiv(a, b)` `sqr(x)` `frac(x)` 
 Effects, over everything: `burst(x, y, 'gold')` pieces fly (gold red blue green white purple smoke heart) · `popup('+10', x, y, '#fff')` a text rises · `flash('red')` (white red black)
 Dialogue: `talk('민수', '안녕!', 'smile')` types into a box along the bottom (y below -48) and waits for space or a click · `choose('간다', '안 간다')` 2-4 buttons from the top down, waits, then `CHOICE` is 1, 2 … The speaker's face needs `people: { 민수: { hair: 'spiky', shirt: '#e63946' } }` in work.mjs (options of `pic.person`, the same as for the person who stands on the stage)
 The end: `ending('성공!', `점수 ${n}`, '다시 하기', '제목으로')` darkens the stage, brings down (half a second) a plate with title, result (up to 3 lines) and 1-2 buttons, and waits; then `CHOICE` is 1 or 2
-Numbers: `dist(x1, y1, x2, y2)` `hypot(a, b)` `clamp(v, lo, hi)` `lerp(a, b, t)` `approach(v, target, step)` `angleDiff(from, to)` `randf(a, b)` `chance(percent)` `sign trunc cbrt log2 log10 expo pow` `easeIn easeOut easeInOut easeBack easeBounce(t)` `hsv(h, s, v)` → colour, `pad(n, width)` `clock(sec)` → 1:05, `comma(n)`
+Numbers: `dist(x1, y1, x2, y2)` `hypot(a, b)` `clamp(v, lo, hi)` `lerp(a, b, t)` `approach(v, target, step)` `angleDiff(from, to)` `randf(a, b)` `chance(percent)` `sign trunc cbrt log2 log10 expo pow` `easeIn easeOut easeInOut easeBack easeBounce(t)` `gcd lcm isPrime root(v, n)` `hsv(h, s, v)` → colour, `pad(n, width)` `clock(sec)` → 1:05, `comma(n)`, `big(n)` → 1억 2345만
 Pen, (x, y) is the middle: `line(x1, y1, x2, y2, color, width)` `fillRect(x, y, w, h, color)` `fillCircle(x, y, r, color)` `fillEllipse(x, y, rx, ry, color)` `fillTri(x1, y1, …, color)` `fillQuad(x1, y1, …, color)` `bar(x, y, w, h, rate, color, back)`
-Tile map (platforms, mazes; `help.mjs 판`): `tilemap(['####', '#P.#'], { size, tiles })` in work.mjs, `tileMoveX` `tileMoveY` `TILE_HIT` `tileAt` `tileSet` `tileSolid` `CAM_X` `CAM_Y`
+Tile map (platforms, mazes; `help.mjs 판`): `tilemap(['####', '#P.#'], { size, tiles })` in work.mjs, `tileMoveX` `tileMoveY` `TILE_HIT` `tileAt` `tileSet` `tileSolid` `CAM_X` `CAM_Y`, the way to something: `tileSeek` `tileNext`
 Drag: once a frame `drag();` then `DRAG_X`, `DRAG_Y` say how far the pressed mouse moved
 
 ## work.mjs

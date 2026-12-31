@@ -25,9 +25,13 @@ function imageFromBlob(blob) {
     });
 }
 
-function isSvg(blob, picture, head) {
-    if (/svg/.test(blob.type) || picture.imageType === 'svg') return true;
-    return /^\s*(<\?xml|<svg)/i.test(head);
+/**
+ * Whether these bytes are a vector picture. The bytes decide, not what the work says of the picture:
+ * the site keeps a PNG beside every vector picture and hands that out, as Entry's own player asks.
+ */
+function isSvg(blob, head) {
+    if (/svg/.test(blob.type)) return true;
+    return /^\uFEFF?\s*(<\?xml|<svg|<!DOCTYPE\s+svg|<!--)/i.test(head);
 }
 
 /** Decodes one picture: sets source (for the texture), mask (alpha, for collisions) and its size. */
@@ -36,7 +40,7 @@ async function decodePicture(picture, blob) {
     let source;
     let naturalW;
     let naturalH;
-    if (isSvg(blob, picture, head)) {
+    const vector = async () => {
         const typed = /svg/.test(blob.type) ? blob : new Blob([blob], { type: 'image/svg+xml' });
         const image = await imageFromBlob(typed);
         naturalW = picture.width || image.naturalWidth || image.width || 100;
@@ -46,7 +50,8 @@ async function decodePicture(picture, blob) {
         const canvas = canvasOf(Math.max(1, Math.round(naturalW * fine)), Math.max(1, Math.round(naturalH * fine)));
         canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
         source = canvas;
-    } else {
+    };
+    const raster = async () => {
         try {
             source = await createImageBitmap(blob, { premultiplyAlpha: 'premultiply' });
         } catch {
@@ -57,6 +62,14 @@ async function decodePicture(picture, blob) {
         }
         naturalW = source.width;
         naturalH = source.height;
+    };
+    if (isSvg(blob, head)) await vector();
+    else {
+        try { await raster(); } catch (err) {
+            // bytes that are no picture a browser reads, of a picture the work calls a vector one: one more try as that
+            if (picture.imageType !== 'svg') throw err;
+            await vector();
+        }
     }
     if (!picture.width) picture.width = naturalW;
     if (!picture.height) picture.height = naturalH;
@@ -88,7 +101,7 @@ async function decodePicture(picture, blob) {
  * @param model    the loaded model (its pictures and sounds are filled in place)
  * @param resolve  (asset, 'image' | 'sound') => Promise<Blob | null>
  * @param opts     { audio, onProgress(done, total), concurrency }
- * @returns { missing: [names] }
+ * @returns { missing: [{ kind: 'image' | 'sound', name, why }] }  why: '' when there were no bytes, else what went wrong reading them
  */
 export async function loadAssets(model, resolve, opts = {}) {
     const jobs = [];
@@ -118,13 +131,14 @@ export async function loadAssets(model, resolve, opts = {}) {
         while (next < work.length) {
             const job = work[next++];
             const asset = job.picture ?? job.sound;
+            const kind = job.picture ? 'image' : 'sound';
             try {
-                const blob = await resolve(asset, job.picture ? 'image' : 'sound');
-                if (!blob) missing.push(asset.name);
+                const blob = await resolve(asset, kind);
+                if (!blob) missing.push({ kind, name: asset.name, why: '' });
                 else if (job.picture) await decodePicture(asset, blob);
                 else if (opts.audio) await opts.audio.load(asset, blob);
             } catch (err) {
-                missing.push(`${asset.name} (${err.message})`);
+                missing.push({ kind, name: asset.name, why: String(err?.message ?? err) });
             }
             done++;
             opts.onProgress?.(done, work.length);

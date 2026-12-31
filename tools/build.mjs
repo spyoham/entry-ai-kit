@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import url from 'node:url';
-import * as acorn from 'acorn';
+import { acorn } from './need.mjs';
 import { compileProgram, CompileErrors } from './ejs.mjs';
 import { expandMacros } from './inline.mjs';
 import { packEnt } from './pack.mjs';
@@ -13,12 +13,15 @@ import { expandLists } from './lists.mjs';
 import { extrasFor } from './extras.mjs';
 import { scan, giveSounds, platesBehind, backgroundsBehind, turnSideways } from './scan.mjs';
 import { letGo } from './browser.mjs';
-import { pngSize, packModels, readySound, readyNames } from './kit.mjs';
+import { packModels, readySound, readyNames, sprite, pic } from './kit.mjs';
 import { drawSvgs, svgPicture, DENSITY } from './svg.mjs';
+import { makeTables } from './tables.mjs';
+import { SHAPES } from './blocks.mjs';
+import { imageSize, MIME } from './images.mjs';
+import { sizesOf, nearLimit } from './size.mjs';
 import { checkCredit, ROOT } from './credit.mjs';
 
 const LIST_MAX = 5000;      // Entry keeps no more items in a list
-const SAVE_MAX = 15.5e6;    // the site refuses a work whose project is larger than about 16 MB
 
 export class BuildError extends Error {}
 const NO_MODELS = Object.fromEntries(['mesh', 'meshTurned', 'actor', 'actorPose'].map((f) => [f, { index: 0, names: {}, what: '모델' }]));
@@ -61,10 +64,21 @@ export async function buildWork(arg, { out } = {}) {
     if (!work || !Array.isArray(work.objects) || !work.objects.length) throw new BuildError('work.mjs: export default { name, sources, objects: [...] } 가 필요합니다');
     const warnings = [];
     const wrong = [];               // all the mistakes found, told together
+    // thumbnail: a picture in front of the first scene that is seen only while the work is stopped (what the site takes as its thumbnail)
+    if (work.thumbnail) {
+        const p = typeof work.thumbnail === 'string' ? pic.file(work.thumbnail, { name: '썸네일' }) : { ...work.thumbnail, name: '썸네일' };
+        const size = p.file && fs.existsSync(path.join(dir, p.file)) ? imageSize(fs.readFileSync(path.join(dir, p.file))) : p;
+        if (p.file && !size) throw new BuildError(`thumbnail: 그림 파일 ${p.file} 이 없습니다 (node tools/thumb.mjs 가 만듭니다)`);
+        const w = size.w / (p.density ?? 1), h = size.h / (p.density ?? 1);
+        work.objects = [{ ...sprite('thumbnail_', { name: '썸네일 (멈춰 있을 때만 보임)', pictures: [p], scale: Math.max(480 / w, 270 / h) }), source: "on('start', 'thumbnail_', function () { hide(); });\n" }, ...work.objects];
+    }
     // `uses: [tilemap(...), ...]`: ready-made lists, constants and objects
     const consts = Object.assign({}, ...(work.uses ?? []).map((u) => u.consts ?? {}), work.consts ?? {});
     const data = Object.assign({}, ...(work.uses ?? []).map((u) => u.data ?? {}), work.data ?? {});
-    const models = work.models ? packModels(work.models) : null;
+    const files = work.sources ?? ['main.js'];
+    // (a space without a single model, only balls, land, quads: the drawing still looks into their lists)
+    const space = files.some((f) => fs.existsSync(path.join(dir, f)) && /\bend3\s*\(/.test(fs.readFileSync(path.join(dir, f), 'utf8')));
+    const models = work.models || space ? packModels(work.models ?? {}) : null;
     if (models) { Object.assign(data, models.data); Object.assign(consts, models.consts); }
     // objects whose pictures come from views(...): what turnTo of tools/parts/view.js looks up
     const viewed = {};
@@ -76,7 +90,6 @@ export async function buildWork(arg, { out } = {}) {
     }
 
     // ---- sources: each is parsed alone first, so that a syntax error names its file and line
-    const files = work.sources ?? ['main.js'];
     const starts = [];
     let text = '';
     let line = 1;
@@ -107,7 +120,7 @@ export async function buildWork(arg, { out } = {}) {
         asides.push(...extra.asides, ...giveSounds(found, work.objects, { ready: readySound, names: readyNames(), data: { ...data, ...consts } }));
         turnSideways(found, work.objects);
         const scene1 = (work.scenes ?? ['장면 1'])[0], twice = [...new Map(found.frames.map((n) => [n.loc.start.line, n])).values()];
-        warnings.push(...backgroundsBehind(work.objects, found, scene1), ...platesBehind(work.objects, found, scene1));
+        if (!work.asIs) warnings.push(...backgroundsBehind(work.objects, found, scene1), ...platesBehind(work.objects, found, scene1));
         if (twice.length) asides.push({ node: twice[0], message: `for (;;) 는 한 바퀴마다 저절로 한 프레임을 쉬므로 그 끝의 nextFrame() 은 빼고 만들었습니다 (${twice.length}곳: 있으면 두 프레임에 한 바퀴). 고칠 것은 없습니다` });
     } catch (e) { throw new BuildError(e.message); }
     if (extra.source) {
@@ -156,10 +169,14 @@ export async function buildWork(arg, { out } = {}) {
     for (const c of grown.chunks) append('리스트 부품', 1, c.trimEnd());
     const lists = Object.keys(data).filter((n) => !new RegExp(`^\\s*(let|const)\\b[^;]*\\b${n}\\s*=`, 'm').test(expanded) && new RegExp(`\\b${n}\\b`).test(expanded));
     if (lists.length) append('data', 1, lists.map((n) => `let ${n} = [];`).join(' '));
-    const info = Object.fromEntries(work.objects.map((o) => [o.id, { kind: o.kind, scene: o.scene ?? sceneNames[0], first: (o.scene ?? sceneNames[0]) === sceneNames[0], pictures: o.pictures.map((p) => p.name), sounds: o.sounds.map((s) => s.name) }]));
+    let seq = 0;
+    const newId = (c) => c + (++seq).toString(36).padStart(3, '0'), pictureIds = {}, soundIds = {};
+    for (const o of work.objects) { pictureIds[o.id] = o.pictures.map(() => newId('p')); soundIds[o.id] = o.sounds.map(() => newId('s')); }
+    const tables = makeTables(work.tables, dir, (m) => { throw new BuildError(m); });
+    const info = Object.fromEntries(work.objects.map((o) => [o.id, { kind: o.kind, clear: o.kind === 'textBox' && o.entity.bgColor === 'transparent' && !extra.objects.includes(o), scene: o.scene ?? sceneNames[0], first: (o.scene ?? sceneNames[0]) === sceneNames[0], pictures: o.pictures.map((p) => p.name), sounds: o.sounds.map((s) => s.name), soundIds: Object.fromEntries(o.sounds.map((s, i) => [s.name, soundIds[o.id][i]])) }]));
     let prog;
     try {
-        prog = compileProgram([expanded], { speed: work.speed ?? 60, blankLists: Object.keys(data).filter((l) => data[l].includes('')), data: { ...data, ...consts }, consts, objects: ids, scenes: sceneOf, info, nameArgs: { ...(models?.nameArgs ?? NO_MODELS), turnTo: { index: 0, names: viewed, what: 'views(...) 그림을 가진 오브젝트' } }, nameOf: (o) => work.objects.find((x) => x.id === o)?.name ?? o, ...(work.options ?? {}) });
+        prog = compileProgram([expanded], { asIs: !!work.asIs, speed: work.speed ?? 60, blankLists: Object.keys(data).filter((l) => data[l].includes('')), data: { ...data, ...consts }, consts, objects: ids, scenes: sceneOf, info, tables: tables.known, names: work.names, nameArgs: { ...(models?.nameArgs ?? NO_MODELS), turnTo: { index: 0, names: viewed, what: 'views(...) 그림을 가진 오브젝트' } }, nameOf: (o) => work.objects.find((x) => x.id === o)?.name ?? o, ...(work.options ?? {}) });
     } catch (e) {
         if (!(e instanceof CompileErrors)) throw new BuildError('컴파일: ' + e.message + (process.env.EJS_DEBUG ? '\n' + e.stack : ''));
         const lines = expanded.split('\n');
@@ -172,18 +189,28 @@ export async function buildWork(arg, { out } = {}) {
     for (const w of prog.warnings) warnings.push(`${whereIs(w.line)} ${w.message}`);
     for (const a of asides) warnings.push(`${whereIs(a.node.loc?.start.line ?? 1)} ${a.message}`);
     for (const [name, items] of Object.entries(data)) {
-        const v = prog.variables.find((x) => x.variableType === 'list' && x.name === name);
+        const v = prog.variables.find((x) => x.variableType === 'list' && (prog.ownNames[x.id] ?? x.name) === name);
         if (!v) { if (work.data && name in work.data) warnings.push(`data.${name}: 코드가 이 리스트를 쓰지 않습니다`); continue; }
-        if (items.some((x) => /^(true|false)$/i.test(String(x)))) throw new BuildError(`data.${name}: true / false 글자는 항목으로 쓸 수 없습니다`);
+        if (!work.asIs && items.some((x) => /^(true|false)$/i.test(String(x)))) throw new BuildError(`data.${name}: true / false 글자는 항목으로 쓸 수 없습니다`);
         v.array = items.map((data, i) => ({ id: `${v.id}_${i}`, data }));
     }
+    // (by its name in the source, also where the work shows another one)
+    const variable = (name, what) => { const v = prog.variables.find((x) => (prog.ownNames[x.id] ?? x.name) === name); if (!v) throw new BuildError(`${what} ${name}: 그런 변수나 리스트가 없습니다`); return v; };
+    for (const name of work.shared ?? []) variable(name, 'shared:').isCloud = true;
+    for (const name of work.realtime ?? []) variable(name, 'realtime:').isRealTime = true;       // (as the site keeps it: isCloud is only for `shared`)
+    for (const [name, [min, max]] of Object.entries(work.range ?? {})) Object.assign(variable(name, 'range:'), { variableType: 'slide', minValue: min, maxValue: max });
+    // (Entry's windows count y downward, the stage and work.mjs upward. The stopwatch and the answer have windows too: show: { timer: { x, y }, answer: { x, y } })
+    const windows = [];
     for (const [name, at] of Object.entries(work.show ?? {})) {
-        const v = prog.variables.find((x) => x.name === name);
-        if (!v) throw new BuildError(`show.${name}: 그런 변수나 리스트가 없습니다`);
-        Object.assign(v, { visible: true, x: at.x ?? 0, y: at.y ?? 0 }, at.width ? { width: at.width } : {}, at.height ? { height: at.height } : {});
+        if ((name === 'timer' || name === 'answer') && !prog.variables.some((v) => (prog.ownNames[v.id] ?? v.name) === name)) {
+            windows.push({ name: name === 'timer' ? '초시계' : '대답', id: `w${name}`, visible: at.visible ?? true, value: name === 'timer' ? '0' : 0, variableType: name, isCloud: false, isRealTime: false, cloudDate: false, object: null, x: at.x ?? 0, y: -(at.y ?? 0) });
+            continue;
+        }
+        const v = variable(name, 'show:');
+        Object.assign(v, { visible: at.visible ?? true, x: at.x ?? 0, y: -(at.y ?? 0) }, at.width ? { width: at.width } : {}, at.height ? { height: at.height } : {});
     }
     for (const v of prog.variables) {
-        if (v.variableType === 'list' && v.array.length > LIST_MAX) throw new BuildError(`리스트 ${v.name}: 항목 ${v.array.length}개 — 엔트리의 리스트는 ${LIST_MAX}개까지입니다 (docs/04-함정.md 의 "리스트 5000칸")`);
+        if (v.variableType === 'list' && v.array.length > LIST_MAX) (work.asIs ? (m) => warnings.push(m) : (m) => { throw new BuildError(m); })(`리스트 ${v.name}: 항목 ${v.array.length}개 — 엔트리의 리스트는 ${LIST_MAX}개까지입니다 (docs/04-함정.md 의 "리스트 5000칸")`);
     }
 
     // ---- pictures and sounds
@@ -193,49 +220,55 @@ export async function buildWork(arg, { out } = {}) {
         if (p.w === 1 && p.h === 1) { o.pictures[i] = { ...p, density: DENSITY }; return; }
         const buf = p.buf ?? (fs.existsSync(path.join(dir, p.file)) ? fs.readFileSync(path.join(dir, p.file)) : null);
         if (!buf) return;           // (told below)
-        const { w, h } = pngSize(buf);
-        o.pictures[i] = svgPicture(w, h, `<image width="${w}" height="${h}" href="data:image/png;base64,${buf.toString('base64')}"/>`, { name: p.name });
+        const { type, w, h } = imageSize(buf) ?? {};
+        if (type) o.pictures[i] = svgPicture(p.w ?? w, p.h ?? h, `<image width="${p.w ?? w}" height="${p.h ?? h}" href="data:${MIME[type]};base64,${buf.toString('base64')}"/>`, { name: p.name });
     });
     try { warnings.push(...await drawSvgs(work.objects.flatMap((o) => o.pictures))); } catch (e) { throw new BuildError(e.message); }
-    let seq = 0;
     const objects = work.objects.map((o) => {
-        const pictures = o.pictures.map((p) => {
-            let { buf, w, h } = p;
+        const pictures = o.pictures.map((p, n) => {
+            let { buf, w, h } = p, type = 'png';
             if (p.file) {
                 const fp = path.join(dir, p.file);
                 if (!fs.existsSync(fp)) throw new BuildError(`오브젝트 '${o.id}': 그림 파일 ${p.file} 이 없습니다`);
                 buf = fs.readFileSync(fp);
-                try { ({ w, h } = pngSize(buf)); } catch { throw new BuildError(`오브젝트 '${o.id}': ${p.file} 은 PNG 파일이 아닙니다`); }
+                const size = imageSize(buf);
+                if (!size) throw new BuildError(`오브젝트 '${o.id}': ${p.file} 은 그림 파일이 아닙니다 (png, jpg, svg)`);
+                type = size.type;
+                w = p.w ?? size.w;
+                h = p.h ?? size.h;
             }
-            return { id: 'p' + (++seq).toString(36).padStart(3, '0'), name: p.name, buf, w, h };
+            return { id: pictureIds[o.id][n], name: p.name, buf, w, h, type };
         });
-        const sounds = o.sounds.map((s) => {
+        const sounds = o.sounds.map((s, n) => {
             const fp = path.resolve(dir, s.file);
             if (!fs.existsSync(fp)) throw new BuildError(`오브젝트 '${o.id}': 소리 파일 ${s.file} 이 없습니다`);
             const buf = fs.readFileSync(fp);
             const ext = path.extname(s.file).slice(1).toLowerCase();
             if (ext !== 'wav' && ext !== 'mp3') throw new BuildError(`오브젝트 '${o.id}': 소리는 wav 나 mp3 입니다 (${s.file})`);
             if (ext === 'wav') warnings.push(`오브젝트 '${o.id}': ${s.file} — 엔트리 사이트에서는 wav 가 소리 나지 않을 수 있습니다. mp3 로 바꿔 넣거나 sfx('jump') 같은 키트의 효과음을 씁니다`);
-            return { id: 's' + (++seq).toString(36).padStart(3, '0'), name: s.name, buf, ext, duration: s.duration ?? (ext === 'wav' ? wavDuration(buf) : 0) ?? 1 };
+            return { id: soundIds[o.id][n], name: s.name, buf, ext, duration: s.duration ?? (ext === 'wav' ? wavDuration(buf) : 0) ?? 1 };
         });
         return {
             id: o.id, name: o.name, objectType: o.kind === 'textBox' ? 'textBox' : 'sprite', rotateMethod: o.rotateMethod, text: o.text,
-            scene: o.scene === null ? scenes[0].id : sceneOf[o.scene], pictures, sounds, entity: finer(o), script: prog.objectScripts[o.id] ?? [],
+            scene: o.scene === null ? scenes[0].id : sceneOf[o.scene], pictures, sounds, entity: finer(o), script: prog.objectScripts[o.id] ?? [], lock: o.lock, selected: o.selected,
         };
     });
     for (const o of objects) if (!o.script.length && o.objectType === 'sprite' && o.pictures.every((p) => p.w === 1 && p.h === 1)) warnings.push(`오브젝트 '${o.id}': 코드도 그림도 없습니다`);
 
     const file = out ?? path.join(ROOT, 'out', id + '.ent');
-    const project = packEnt(file, { name: work.name ?? id, objects, variables: prog.variables, functions: prog.functions, messages: prog.messages, scenes, speed: work.speed ?? 60 });
+    // blocks that are loaded only when a work asks for them (weather, reading aloud …)
+    const types = new Set([...prog.functions.map((f) => f.content), ...objects.map((o) => JSON.stringify(o.script))].flatMap((t) => [...t.matchAll(/"type":"(\w+)"/g)].map((m) => m[1])));
+    const groups = [...new Set([...types].map((t) => SHAPES[t]?.group).filter(Boolean))], asked = ['weather', 'festival', 'emergencyActionGuidelines', 'disasterAlert'];
+    const project = packEnt(file, { tables: tables.list, windows, expansionBlocks: groups.filter((g) => asked.includes(g)), aiUtilizeBlocks: groups.filter((g) => !asked.includes(g)), name: work.name ?? id, objects, variables: prog.variables, functions: prog.functions, messages: prog.messages, scenes, speed: work.speed ?? 60 });
     const blocks = prog.functions.reduce((a, f) => a + f.content.split('"type"').length - 1, 0) + objects.reduce((a, o) => a + JSON.stringify(o.script).split('"type"').length - 1, 0);
-    const jsonBytes = Buffer.byteLength(JSON.stringify(project));
-    if (jsonBytes > SAVE_MAX) warnings.push(`작품 자료가 ${(jsonBytes / 1e6).toFixed(1)} MB 입니다: 엔트리 사이트는 약 16 MB 를 넘는 작품을 저장하지 못합니다`);
+    const media = new Map(objects.flatMap((o) => [...o.pictures.map((p) => [p.buf, { kind: 'picture', name: `${o.id}/${p.name}`, bytes: p.buf.length }]), ...o.sounds.map((s) => [s.buf.toString('latin1', 0, 4096) + s.buf.length, { kind: 'sound', name: s.name, bytes: s.buf.length }])])), near = nearLimit(sizesOf(project, [...media.values()]));
+    if (near) warnings.push(near);
     const stats = { blocks, variables: prog.variables.filter((v) => v.variableType !== 'list').length, lists: prog.variables.filter((v) => v.variableType === 'list').length,
         functions: prog.functions.length, objects: objects.length, macros: count, bytes: fs.statSync(file).size };
     /** the line a block comes from: 'main.js:12  the line' */
     const code = expanded.split('\n');
     const lineOf = (block) => { const n = prog.blockLines[block]; return n ? `${whereIs(n)}  ${short((code[n - 1] ?? '').trim())}` : null; };
-    return { id, dir, file, project, stats, warnings, work, lineOf, added: extra.objects.map((o) => o.id), quiet: [...prog.hidden.filter((n) => /^임시글?\d+(_|$)/.test(n)), ...prog.linesOfHidden.filter(([, l]) => l >= attached).map(([n]) => n), ...work.objects.flatMap((o) => [...(o.source ?? '').matchAll(/^let ([^\s=;]+)/gm)].map((m) => m[1])), ...prog.passed, ...parts.names, ...grown.names, ...extra.names, ...Object.keys(extra.data), ...Object.keys(data).filter((n) => /^VIEW_/.test(n)), ...Object.keys(models?.data ?? {}), ...(work.uses ?? []).flatMap((u) => [...Object.keys(u.data ?? {}), ...Object.keys(u.consts ?? {})])] };
+    return { id, dir, file, names: prog.ownNames, texts: prog.texts, project, stats, warnings, work, lineOf, added: extra.objects.map((o) => o.id), quiet: [...prog.hidden.filter((n) => /^임시글?\d+(_|$)/.test(n)), ...prog.linesOfHidden.filter(([, l]) => l >= attached).map(([n]) => n), ...work.objects.flatMap((o) => [...(o.source ?? '').matchAll(/^let ([^\s=;]+)/gm)].map((m) => m[1])), ...prog.passed, ...parts.names, ...grown.names, ...extra.names, ...Object.keys(extra.data), ...Object.keys(data).filter((n) => /^VIEW_/.test(n)), ...Object.keys(models?.data ?? {}), ...(work.uses ?? []).flatMap((u) => [...Object.keys(u.data ?? {}), ...Object.keys(u.consts ?? {})])] };
 }
 
 /** where an object stands and how large it is, for pictures with more pixels than stage units */

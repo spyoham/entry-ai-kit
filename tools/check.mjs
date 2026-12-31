@@ -9,13 +9,15 @@ import path from 'node:path';
 import url from 'node:url';
 import zlib from 'node:zlib';
 import { createHash } from 'node:crypto';
-import { buildWork, report } from './build.mjs';
+import { buildWork, report, workDir } from './build.mjs';
 import { checkCredit, ROOT } from './credit.mjs';
 import { readEnt } from './runner/ent.js';
 import { Run } from './run.mjs';
 import { openBrowser, letGo } from './browser.mjs';
 import { serve } from './preview.mjs';
 import { wild } from './wild.mjs';
+import { SHAPES } from './blocks.mjs';
+import { keep } from './history.mjs';
 export { Run } from './run.mjs';
 export { KEYS, keyCode } from './builtins.mjs';
 
@@ -25,7 +27,7 @@ export async function plays(built, testFile, { seed = 1 } = {}) {
     const keep = path.join(ROOT, 'out', '.cache', built.id + '-plays.json');
     let known = [];
     try { known = JSON.parse(fs.readFileSync(keep, 'utf8')); } catch { /* the first time */ }
-    const run = new Run(await loadEnt(built.file), { seed, tessvm: !!built.work.options?.tessvm, plays: known });
+    const run = new Run(await loadEnt(built.file), { seed, tessvm: !!built.work.options?.tessvm, names: built.names, plays: known });
     const { log } = console;
     console.log = () => {};
     try { await (await import(url.pathToFileURL(testFile).href)).default(run); } catch { /* told when the test runs */ } finally { console.log = log; }
@@ -36,7 +38,7 @@ export async function plays(built, testFile, { seed = 1 } = {}) {
 
 /** The test once more, slower: the errors with the line they are on. */
 async function lines(built, testFile, o) {
-    const run = new Run(await loadEnt(built.file), { seed: o.seed, tessvm: !!built.work.options?.tessvm, plays: o.plays, searching: !o.plays, trace: true });
+    const run = new Run(await loadEnt(built.file), { seed: o.seed, tessvm: !!built.work.options?.tessvm, names: built.names, plays: o.plays, searching: !o.plays, trace: true });
     const { log } = console;
     console.log = () => {};
     try { if (testFile) await (await import(url.pathToFileURL(testFile).href)).default(run); else run.frames(o.frames); } catch { /* told already */ } finally { console.log = log; }
@@ -70,7 +72,7 @@ async function withPictures(built, testFile, { frames, seed, all, quiet, plays, 
         page.on('pageerror', (e) => problems.push(e.message));
         await page.goto(base + '/sheet.html');
         await page.waitForFunction(() => window.runTest, null, { timeout: 15000 });
-        const r = await page.evaluate((o) => window.runTest(o), { test: !!testFile, frames, seed, all, quiet, plays, added, tessvm: !!built.work.options?.tessvm });
+        const r = await page.evaluate((o) => window.runTest(o), { test: !!testFile, frames, seed, all, quiet, plays, added, names: built.names, tessvm: !!built.work.options?.tessvm });
         if (r.shots) {
             r.picture = path.join(ROOT, 'out', built.id + '.png');
             await page.locator('#sheet').screenshot({ path: r.picture });
@@ -101,7 +103,9 @@ if (process.argv[1] && import.meta.url === url.pathToFileURL(path.resolve(proces
         try { const k = JSON.parse(fs.readFileSync(last, 'utf8')); if (k.sign === sign && k.files.every((f) => fs.existsSync(f)) && !args.includes('--again')) { console.log(`방금 확인한 그대로입니다 (edit 는 고친 뒤 확인까지 합니다${k.bad ? ': 실패한 까닭은 그때 나온 글에 있습니다' : ''}. 다시 하려면 --again)\n${k.end}`); process.exit(k.bad ? 1 : 0); } } catch { /* nothing was checked yet */ }
     }
     let built;
-    try { built = await buildWork(target); } catch (e) { report(e); }
+    // (every state that was checked can be brought back: tools/history.mjs)
+    const remember = (dir, end) => { const r = path.relative(path.join(ROOT, 'works'), dir); if (r && !r.startsWith('..') && !path.isAbsolute(r)) keep(dir, { end }); };
+    try { built = await buildWork(target); } catch (e) { try { remember(workDir(target), '실패'); } catch { /* no such work */ } report(e); }
     for (const w of built.warnings) console.log('주의: ' + w);
     console.log(`빌드: ${path.relative(process.cwd(), built.file)} (블록 ${built.stats.blocks}, 변수 ${built.stats.variables}, 리스트 ${built.stats.lists}, 함수 ${built.stats.functions}, ${(built.stats.bytes / 1024).toFixed(1)} KB)`);
     const file = path.resolve(opt('test', path.join(built.dir, 'test.mjs')));
@@ -113,13 +117,17 @@ if (process.argv[1] && import.meta.url === url.pathToFileURL(path.resolve(proces
     if (r.why !== undefined) {
         if (r.why) console.log(`그림 없이 확인합니다: ${r.why}`);
         let run;
-        try { run = new Run(await loadEnt(built.file), { seed: o.seed, tessvm: !!built.work.options?.tessvm, plays: o.plays, searching: !o.plays }); } catch (e) { console.error('실행 준비 실패: ' + (e.stack || e.message)); process.exit(1); }
+        try { run = new Run(await loadEnt(built.file), { seed: o.seed, tessvm: !!built.work.options?.tessvm, names: built.names, plays: o.plays, searching: !o.plays }); } catch (e) { console.error('실행 준비 실패: ' + (e.stack || e.message)); process.exit(1); }
         let testError = null;
         if (testFile) { try { await (await import(url.pathToFileURL(testFile).href)).default(run); } catch (e) { testError = e.stack || e.message; } } else run.frames(o.frames);
         r = { summary: run.summary(o), unknown: [...new Set(run.vm.unknown.map(([t]) => t))], errors: run.errors, failed: run.failed, missing: run.missing, hints: run.hints, testError, ran: run.ran, all: run.costOf.map((c) => c.name) };
     }
     if (r.errors.length) { const told = await lines(built, testFile, o); if (told.length) r.errors = told; }
     const w = args.includes('--fast') || r.errors.length ? null : await wild(built, () => loadEnt(built.file));
+    // the camera and the microphone: nothing to run them with here
+    const blind = r.unknown.filter((t) => SHAPES[t]?.group);
+    r.unknown = r.unknown.filter((t) => !blind.includes(t));
+    if (blind.length) r.hints.push(`여기서는 돌려 볼 수 없는 블록 (카메라, 마이크): ${blind.join(', ')} — 엔트리에서 사람이 직접 해 보게 알려 줍니다`);
     // a passed test needs no list of values
     const good = testFile && !r.unknown.length && !r.errors.length && !r.testError && !r.failed.length && !r.missing.length;
     console.log(good && !o.all ? r.summary.split(/\n(?=변수: |리스트 |오브젝트 \()/)[0] : r.summary);
@@ -137,6 +145,7 @@ if (process.argv[1] && import.meta.url === url.pathToFileURL(path.resolve(proces
     if (r.picture) console.log(`그림 ${r.shots}장: ${path.relative(process.cwd(), r.picture)}`);
     const end = bad ? '결과: 실패' : '결과: 통과' + (testFile ? '' : ' (오류 없이 돌았습니다. 동작까지 확인하려면 test.mjs 를 씁니다)');
     console.log(end);
+    remember(built.dir, bad ? '실패' : '통과');
     if (sign) { fs.mkdirSync(path.dirname(last), { recursive: true }); fs.writeFileSync(last, JSON.stringify({ sign, bad, end, files: [built.file, r.picture].filter(Boolean) })); }
     process.exit(bad ? 1 : 0);
 }

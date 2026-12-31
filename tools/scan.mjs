@@ -1,6 +1,6 @@
 // What the scripts of every object call, through the functions they call too: for what the build puts into a work
 // by itself (effects, the dialogue box, sounds). Part of the Entry AI kit. Made by spyoham.
-import * as acorn from 'acorn';
+import { acorn } from './need.mjs';
 import { visit, writeOut, bodyOf, forever, withoutLastFrame } from './lower.mjs';
 import { namesFor, textsOf } from './names.mjs';
 

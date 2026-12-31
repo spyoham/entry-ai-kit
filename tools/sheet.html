@@ -31,12 +31,13 @@ const TYPES = { png: 'image/png', jpg: 'image/jpeg', svg: 'image/svg+xml' };
 const AUTO = [5, 60, 180, 420, 900];        // when the test takes no pictures itself
 const MOST = 9;
 
-window.runTest = async ({ test, frames, seed, all, quiet, tessvm, plays, added = [] }) => {
+// record: { shot, every, count }: from the shot of that name on a picture every so many frames, laid in #frames (tools/thumb.mjs)
+window.runTest = async ({ test, frames, seed, all, quiet, tessvm, plays, names, added = [], record = null }) => {
     const style = document.createElement('style');
     style.textContent = OVERLAY_CSS;
     document.head.append(style);
     const { project, files } = await readEnt(new Uint8Array(await (await fetch('/work.ent')).arrayBuffer()));
-    const run = new Run(project, { seed, tessvm, start: false, plays, searching: false, host: { measureText: measureTextBox } });
+    const run = new Run(project, { seed, tessvm, start: false, names, plays, searching: false, host: { measureText: measureTextBox } });
     const vm = run.vm;
     await loadAssets(vm.model, async (asset, kind) => {
         const hit = kind === 'image' && findAsset(files, asset, kind);
@@ -50,8 +51,18 @@ window.runTest = async ({ test, frames, seed, all, quiet, tessvm, plays, added =
     overlay.setScale(1);
     const shots = [];
     const eyes = new Eyes(renderer, vm);
+    // the screen of pixels ($SCREEN, seen only with an extension that runs works faster): as it is at the moment of the picture
+    const pixelList = vm.model.lists.findIndex((v) => v.name === '$SCREEN');
+    let version = 0;
+    const screen = () => {
+        if (pixelList < 0) return;
+        const L = vm.listItems(pixelList), [w, h] = ['$SCREEN_W', '$SCREEN_H'].map((n) => { try { return Math.floor(Number(run.get(n))) || 0; } catch { return 0; } });
+        if (!(w > 0 && h > 0) || w * h > L.length) { vm.screen = { w: 0, h: 0, pixels: null, canvas: null, version: ++version }; return; }
+        vm.screen = { w, h, pixels: Uint32Array.from({ length: w * h }, (_, i) => 0xff000000 + (Number(L[i]) & 0xffffff)), canvas: null, version: ++version };
+    };
     const take = (name) => {
         run.look(name);
+        screen();
         const image = renderer.snapshot();
         if (vm.askToken) overlay.showAsk(false);
         overlay.update();
@@ -59,16 +70,29 @@ window.runTest = async ({ test, frames, seed, all, quiet, tessvm, plays, added =
         eyes.look(name, (id) => !added.includes(id), overlay.covers);
         overlay.hideAsk();
     };
-    run.onShot = (name) => { if (shots.length < MOST) take(name); };
+    const kept = [];
+    let since = -1;
+    const keep = () => { screen(); if (vm.askToken) overlay.showAsk(false); overlay.update(); kept.push({ image: renderer.snapshot(), over: overlay.root.cloneNode(true) }); overlay.hideAsk(); };
+    run.onShot = (name) => { if (record && since < 0 && name === record.shot) { since = 0; keep(); } if (shots.length < MOST) take(name); };
     let testError = null;
     let module = null;
     if (test) { try { module = await import('/test.mjs'); } catch (e) { testError = e.message; } }
     const own = test && !testError && /\.shot\s*\(/.test(String(module.default));
     if (!own) run.onFrame = () => { if (AUTO.includes(vm.frame)) take(vm.frame + '프레임'); };
+    if (record) { const each = run.onFrame; run.onFrame = () => { each?.(); if (since >= 0 && kept.length < record.count && ++since % record.every === 0) keep(); }; }
     run.begin();
     if (module) { try { await module.default(run); } catch (e) { testError = e.stack || e.message; } } else if (!testError) run.frames(frames);
     if (!own && shots.at(-1)?.frame !== vm.frame) take('끝 ' + vm.frame + '프레임');
 
+    if (record) {
+        while (since >= 0 && kept.length < record.count) run.frames(1);
+        const box = document.createElement('div');
+        box.id = 'frames';
+        document.body.append(box);
+        document.getElementById('sheet').remove();
+        await Promise.all(kept.map(async (k) => { const one = document.createElement('div'); one.className = 'shot'; one.style.cssText = 'width:480px;height:270px;position:absolute;left:0;top:0;visibility:hidden'; const img = new Image(); img.src = k.image; one.append(img, k.over); box.append(one); await img.decode(); }));
+        return { count: kept.length, testError };
+    }
     const sheet = document.getElementById('sheet');
     const columns = shots.length === 1 ? 1 : shots.length <= 4 ? 2 : 3;
     const width = shots.length === 1 ? 960 : 480;

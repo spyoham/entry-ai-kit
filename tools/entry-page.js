@@ -3,6 +3,8 @@
 // Part of the Entry AI kit. Made by spyoham.
 import { keyCode } from './builtins.mjs';
 import { STEPS, moment, BEGINS } from './steps.js';
+import { Samples } from './samples.mjs';
+import { EXP } from './runner/expdata.js';
 
 const E = window.Entry;
 const K = window.__clock;
@@ -22,9 +24,33 @@ function countBlocks(project) {
     return { types, all };
 }
 
-export async function load(project) {
+/** the made-up answers of the server (t.server), the same as in the check */
+const samples = new Samples(EXP.weather.areas, () => new Date());
+window.__answers = (address) => {
+    const u = new URL(address, location.href);
+    if (!u.pathname.startsWith('/api/expansionBlock/')) return null;
+    return (async () => { const said = samples.fetch(u.pathname, Object.fromEntries(u.searchParams)); return { ok: true, status: 200, json: async () => said }; })();
+};
+// Promises do not come while a test holds the clock: a block that gives one waits (held back in `waits`) until the test lets go for a moment
+const waits = [];
+function heldBack(types) {
+    for (const type of types) {
+        const b = E.block[type], f = b?.func;
+        if (!f || f.held) continue;
+        b.func = function (...a) { const r = f.apply(this, a); return K.held && typeof r?.then === 'function' ? new Promise((ok, no) => waits.push(() => r.then(ok, no))) : r; };
+        b.func.held = true;
+    }
+    // nothing is read aloud, but it takes its time
+    const wait = E.block.wait_second.func;
+    if (E.block.read_text) E.block.read_text.func = (sprite, script) => { const said = script.getStringValue('TEXT', script); return said.then ? said.then(() => script.callReturn()) : script.callReturn(); };
+    if (E.block.read_text_wait_with_block) E.block.read_text_wait_with_block.func = function (sprite, script) { if (!script.isPlay && !script.timeFlag) { const long = Samples.spoken(script.getStringValue('TEXT', script)) * (E.FPS || 60) / 60; script.getNumberValue = () => long; } return wait.call(this, sprite, script); };
+}
+
+/** played: for a person, so that what asks the site's servers really asks them */
+export async function load(project, played = false) {
     const problems = [];
     const before = countBlocks(project);
+    if (!played) heldBack(before.types.keys());
     for (const t of before.types.keys()) if (!E.block[t] && !/^func_|^(string|boolean)Param_/.test(t)) problems.push(`엔트리에 없는 블록: ${t}`);
     const stop = E.Utils.stopProjectWithToast;
     E.Utils.stopProjectWithToast = function (scope, message, error) {
@@ -80,6 +106,8 @@ const plain = (v) => (typeof v === 'string' && v !== '' && String(Number(v)) ===
 // beginning, and what it did before gives what it gave the first time, without doing it. The same when the work
 // itself asks for a new start (restart()): the frames that were still to come go on after it.
 const AGAIN = new Error('t.restart');
+// The same way the test lets go when a block waits for a promise: what it did is not done again, only the promise comes in between.
+const SETTLE = new Error('waiting');
 function repeatable(run) {
     const SELF = {}, log = [];
     let at = 0, depth = 0;
@@ -93,7 +121,8 @@ function repeatable(run) {
             if (at < log.length) return known();
             if (k === 'restart') { log.push(SELF); run.seed = a[0]; throw AGAIN; }
             depth++;
-            try { const r = v.apply(run, a); keep(r); return r === run ? t : r; } catch (e) {
+            run.direct = k === 'frames' || k === 'seconds';
+            try { const r = v.apply(run, a); keep(r); if (waits.length) throw SETTLE; return r === run ? t : r; } catch (e) {
                 if (e === AGAIN && k !== 'frames' && k !== 'seconds') { log.push(SELF); run.rest = null; }       // (a click or a key that did it is over)
                 throw e;
             } finally { depth--; }
@@ -108,6 +137,8 @@ class RealRun {
     get errors() { return errors; }
     begin() {
         K.base = BEGINS() - K.time;               // (the same day and time as in the check)
+        const w = E.EXPANSION_BLOCK?.weather;
+        if (w?.isInitialized) { w.isInitialized = false; w.init(); }        // (it asks for the day once)
         E.engine.toggleRun();
         clearInterval(E.engine.ticker);
         K.move((this.frame * 1000) / (E.FPS || 60));
@@ -127,6 +158,7 @@ class RealRun {
             E.engine.update();
             K.move(K.time);
             this.spent[this.frame] = K.real.now() - t;
+            if (waits.length && this.direct) { this.rest = n - i - 1; throw SETTLE; }
             if (this.asked) { this.asked = false; this.itself = true; this.rest = n - i - 1; throw AGAIN; }
             if (this.frame % 12 === 0) { const d = K.real.now(); E.stage.updateForce(); this.drawn[this.frame] = K.real.now() - d; }
         }
@@ -188,17 +220,17 @@ class RealRun {
         return known.ok && !!goal(this);
     }
     _var(name, kind) {
-        const v = E.variableContainer[kind].find((x) => x.getName() === name);
+        const v = E.variableContainer[kind].find((x) => this.nameOf(x) === name);
         if (!v) throw new Error(`${kind === 'lists_' ? '리스트' : '전역 변수'} ${name} 이 없습니다`);
         return v;
     }
-    get(name) { if (E.variableContainer.lists_.some((x) => x.getName() === name)) return this.list(name); const v = this._var(name, 'variables_').getValue(); return typeof v === 'string' && v !== '' && !Number.isNaN(Number(v)) ? Number(v) : v; }
+    get(name) { if (E.variableContainer.lists_.some((x) => this.nameOf(x) === name)) return this.list(name); const v = this._var(name, 'variables_').getValue(); return typeof v === 'string' && v !== '' && !Number.isNaN(Number(v)) ? Number(v) : v; }
     set(name, value) { if (Array.isArray(value)) this._var(name, 'lists_').setArray(value.map((data) => ({ data: typeof data === 'boolean' ? Number(data) : data }))); else this._var(name, 'variables_').setValue(value); return this; }
     list(name) { return this._var(name, 'lists_').getArray().map((x) => plain(x.data)); }
     _entity(e, id) {
         const count = (o) => (o ? o._graphicsData?.length ?? o.geometry?.graphicsData?.length ?? o.graphics?._instructions?.length ?? o.graphics?.instructions?.length ?? 0 : 0);
         const vars = {};
-        for (const v of E.variableContainer.variables_) if (v.object_ === id) { const own = e.variables?.find((x) => x.id_ === v.id_) ?? v; const n = own.getValue(); vars[v.getName().replace(/^[^$]+\$/, '')] = typeof n === 'string' && n !== '' && !Number.isNaN(Number(n)) ? Number(n) : n; }
+        for (const v of E.variableContainer.variables_) if (v.object_ === id) { const own = e.variables?.find((x) => x.id_ === v.id_) ?? v; const n = own.getValue(); vars[this.nameOf(v).replace(/^[^$]+\$/, '')] = typeof n === 'string' && n !== '' && !Number.isNaN(Number(n)) ? Number(n) : n; }
         return { id, x: round(e.getX()), y: round(e.getY()), visible: e.getVisible(), size: round(e.getSize()), rotation: round(e.getRotation()), direction: round(e.getDirection()), costume: e.picture?.name ?? null,
             text: e.getText?.() ?? '', says: e.dialog?.message_ ?? null, strokes: count(e.brush?.shape ?? e.shape), fills: Math.max(count(e.paint?.shape ?? e.paintShape), ...(e.paintShapes ?? []).map(count)), stamps: e.stamps?.length ?? 0, vars };
     }
@@ -210,6 +242,7 @@ class RealRun {
     shot(name = `${this.frame}프레임`) { if (this.shots.length < 9) this.shots.push({ name: '엔트리: ' + name, image: picture() }); return this; }
     expect(cond, message) { if (!cond) this.failed.push(message ?? '기대와 다름'); return this; }
     log(...a) { this.logs.push(a.join(' ')); return this; }
+    server(o) { samples.set(o); return this; }
 }
 
 Object.assign(RealRun.prototype, STEPS);
@@ -232,12 +265,13 @@ function ownRandom(seed) {
     return { again: (other = seed) => { own = seeded(other); }, end: () => { for (const [b, f] of kept) b.func = f; Math.random = page; } };
 }
 
-export async function test(address, seed, plays = []) {
+export async function test(address, { seed, plays = [], names = {} }) {
     const module = await import(address);
     errors.length = 0;
     const random = ownRandom(seed);
     const run = new RealRun();
     run.plays = plays;
+    run.nameOf = (v) => names[v.id_] ?? v.getName();
     // (Entry stops and starts by promises, which do not come while the test holds the clock)
     const anew = E.block.restart_project, own = anew.func;
     anew.func = () => { run.asked = true; return E.STATIC.BREAK; };
@@ -249,6 +283,7 @@ export async function test(address, seed, plays = []) {
         for (let more = true; more;) {
             more = false;
             try { await module.default(t); } catch (e) {
+                if (e === SETTLE) { more = true; rewind(); for (const go of waits.splice(0)) go(); for (let k = 0; k < 3; k++) await wait(0); continue; }
                 if (e !== AGAIN) throw e;
                 more = true;
                 rewind();
@@ -308,6 +343,7 @@ export function showCode(id) {
         while (p.parentElement && p.parentElement !== document.body && !p.parentElement.contains(canvas())) p = p.parentElement;
         p.style.display = 'none';
     }
+    try { E.block.close_table_chart?.func(null, { callReturn() {} }); } catch { /* no window of a table is open */ }
     E.container.selectObject(id);
     E.playground.changeViewMode('code');
     const code = E.container.getObject(id).script;

@@ -8,7 +8,7 @@ import url from 'node:url';
 import zlib from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { colour } from './colour.mjs';
-import { pngFile } from './png.mjs';
+import { pngFile, palette } from './png.mjs';
 import { ROOT } from './credit.mjs';
 
 const unit = (v) => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
@@ -135,29 +135,6 @@ function render(tris, { size, yaw, tilt, mid, radius }) {
         if (n) rgba.set([r / n, g / n, b / n, n === 4 ? 255 : n * 64], (y * size + x) * 4);
     }
     return rgba;
-}
-
-/** 255 colours that serve all the pictures (halving the widest box of colours until there are enough) */
-function palette(images) {
-    const count = new Map();
-    for (const p of images) for (let i = 0; i < p.length; i += 4) if (p[i + 3]) { const k = ((p[i + 3] >> 6) << 18) | ((p[i] >> 2) << 12) | ((p[i + 1] >> 2) << 6) | (p[i + 2] >> 2); count.set(k, (count.get(k) ?? 0) + 1); }
-    const part = (k, c) => (c === 3 ? (k >> 18) * 24 : (k >> (12 - 6 * c)) & 63);
-    const box = (keys) => { const w = [0, 1, 2, 3].map((c) => { let lo = 99, hi = 0; for (const k of keys) { const v = part(k, c); if (v < lo) lo = v; if (v > hi) hi = v; } return hi - lo; }); const c = w.indexOf(Math.max(...w)); return { keys, c, wide: w[c], n: keys.reduce((s, k) => s + count.get(k), 0) }; };
-    const boxes = [box([...count.keys()])];
-    while (boxes.length < 255) {
-        let best = -1, most = 0;
-        boxes.forEach((b, i) => { const v = b.wide * Math.sqrt(b.n); if (b.keys.length > 1 && v > most) { most = v; best = i; } });
-        if (best < 0) break;
-        const [b] = boxes.splice(best, 1);
-        b.keys.sort((p, q) => part(p, b.c) - part(q, b.c));
-        // where the value changes, as near to the middle as there is
-        let sum = 0, cut = 1, off = Infinity;
-        for (let i = 1; i < b.keys.length; i++) { sum += count.get(b.keys[i - 1]); const d = Math.abs(sum - b.n / 2); if (d < off && part(b.keys[i], b.c) !== part(b.keys[i - 1], b.c)) { off = d; cut = i; } }
-        boxes.push(box(b.keys.slice(0, cut)), box(b.keys.slice(cut)));
-    }
-    const index = new Map();
-    const colours = [[0, 0, 0, 0], ...boxes.map((b, i) => { const s = [0, 0, 0, 0]; for (const k of b.keys) { index.set(k, i + 1); const n = count.get(k); s[0] += part(k, 0) * 4.05 * n; s[1] += part(k, 1) * 4.05 * n; s[2] += part(k, 2) * 4.05 * n; s[3] += [32, 64, 128, 255][k >> 18] * n; } return s.map((x) => Math.round(x / b.n)); })];
-    return { colours, of: (p, i) => (p[i + 3] ? index.get(((p[i + 3] >> 6) << 18) | ((p[i] >> 2) << 12) | ((p[i + 1] >> 2) << 6) | (p[i + 2] >> 2)) : 0) };
 }
 
 const SELF = createHash('sha1').update(fs.readFileSync(url.fileURLToPath(import.meta.url))).digest('hex');

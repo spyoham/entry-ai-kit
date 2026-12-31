@@ -27,6 +27,7 @@ export const mistakes = [
     ['글자 리스트의 정렬', run('  L.sort();', 'let L = ["나", "가"];\n'), /main\.js:3 .*texts/],
     ['여러 줄짜리 정렬 함수', run('  L.sort((a, b) => { return a - b; });', 'let L = [];\n'), /main\.js:3 .*sort\(\(a, b\) => b - a\)/],
     ['setTimeout', run('  setTimeout(1, 2);'), /main\.js:2 .*waitSec/],
+    ['글상자의 효과', "on('start', 't', function () { effect('transparency', 50); });\n", /main\.js:1 .*no effects.*pic\.text/],
     ['모르는 이벤트', 'on("tick", "a", function () {\n});\n', /main\.js:1 .*tick/],
 ];
 
