@@ -49,7 +49,7 @@ export function breakTexts(source, { scripts }, boxes, says) {
     return out + source.slice(at);
 }
 
-const BY_CODE = ['show', 'hide', 'goto', 'setX', 'setY', 'moveX', 'moveY', 'move', 'gotoObject', 'glide', 'bounce', 'setSize', 'changeSize', 'stretchW', 'stretchH', 'effect', 'addEffect', 'toFront', 'toBack', 'setRotation', 'turn'];
+const BY_CODE = ['show', 'hide', 'goto', 'setX', 'setY', 'moveX', 'moveY', 'move', 'gotoObject', 'glide', 'bounce', 'setSize', 'changeSize', 'stretchW', 'stretchH', 'effect', 'addEffect', 'toFront', 'toBack', 'setRotation', 'turn', 'dragMe'];
 /**
  * A background over the whole stage that stands in front of other things of its scene, and that no code moves or hides,
  * hides them for good: it goes behind them. -> what was done

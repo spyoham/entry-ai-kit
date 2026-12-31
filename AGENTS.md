@@ -189,10 +189,10 @@ for (const [id, n] of [['easy', 1], ['hard', 2]]) { on('objectClick', id, functi
 - A new game resets every variable and list (`scene('게임')` drops clones by itself).
 
 **Built in** (○ = object id, left out: itself; there are more: `help.mjs`)
-Input: `key('left')` (left right up down space enter shift ctrl esc tab backspace, 'a', '1', '-' '=' '.' …) `mouseX()` `mouseY()` `mouseDown()` `ask(s)` (waits; its field covers y -72…-112; not in a running game) `answer()` · Time: `timer()` (seconds since `timerStart()`) `timerReset()` `dateYear() dateMonth() dateDay() dateHour() dateMin() dateSec()` `nickname()`
+Input: `key('left')` (left right up down space enter shift ctrl esc tab backspace, 'a', '1', '-' '=' '.' …) `mouseX()` `mouseY()` `mouseDown()` `ask(s)` (waits; its field covers y -72…-112; not in a running game) `answer()` · Time: `timerReset()` `timer()` (seconds since then) `dateYear() dateMonth() dateDay() dateHour() dateMin() dateSec()` `nickname()`
 Read: `x(○)` `y(○)` `rotation(○)` `size(○)` `costumeName(○)` `textOf(○)` `touching(○|'mouse'|'wall')` (slow: compare coordinates)
 Move: `goto(x, y)` `setX` `setY` `moveX(dx)` `moveY(dy)` `move(n)` `gotoObject(○)` `glide(sec, x, y)` `setRotation(deg)` `turn(deg)` `face(-1 or 1, or a speed)` (looks left / right; drawn looking right) `lookAt(○)`
-Looks: `show()` `hide()` `costume(name or number)` `nextCostume()` `setSize(n)` `changeSize(n)` `stretchTo(w, h)` (percent, 100, 100 as drawn: to flip or squash) `effect('color'|'brightness'|'transparency', n)` `addEffect` `clearEffects()` `toFront()` `toBack()` `say(s)` `sayFor(s, sec)` `sayOff()`
+Looks: `show()` `hide()` `costume(name or number)` `nextCostume()` `setSize(n)` (**not percent**: how large it stands there; drawn 40×40 it is 40) `changeSize(n)` `stretchTo(w, h)` (percent, 100, 100 as drawn: to flip or squash) `effect('color'|'brightness'|'transparency', n)` `addEffect` `clearEffects()` `toFront()` `toBack()` `say(s)` `sayFor(s, sec)` `sayOff()`
 Text box: `write(s)` `textColor('#…')` `textColorHex(expr)`
 Pen: `penDown()` `penUp()` `penColor('#…')` `penColorHex(expr)` `penSize(n)` `penAlpha(0-100)` `fillColorHex(expr)` `fillStart()` `fillStop()` `stamp()` `eraseAll()` (this object's drawing). `penColor` and `penSize` begin a new line: once, then `penDown()`, then only `goto`. Fills cover each other in the order drawn; lines lie on another layer
 Sound: `sound(name)` `soundWait(name)` `stopSounds()` `volume(0-100)`
@@ -208,18 +208,18 @@ Dialogue: `talk('민수', '안녕!', 'smile')` types into a box along the bottom
 The end: `ending('성공!', `점수 ${n}`, '다시 하기', '제목으로', 2)` a plate with title, result (up to 3 lines, 2 with stars), 1-2 buttons and, with a fifth value, 0-3 golden stars; waits, then `CHOICE` is 1 or 2. A happy title (성공 승리 신기록 완성 …) brings confetti
 Numbers: `dist(x1, y1, x2, y2)` `clamp(v, lo, hi)` `lerp(a, b, t)` `approach(v, target, step)` `angleDiff(from, to)` `randf(a, b)` `chance(percent)` `easeIn easeOut easeInOut easeBack easeBounce(t)` `hsv(h, s, v)` → colour, `pad(n, width)` `clock(sec)` → 1:05, `comma(n)`, `big(n)` → 1억 2345만
 Pen, (x, y) is the middle: `line(x1, y1, x2, y2, color, width)` `fillRect(x, y, w, h, color)` `fillCircle(x, y, r, color)` `fillEllipse(x, y, rx, ry, color)` `fillTri(x1, y1, …, color)` `fillQuad(x1, y1, …, color)` `bar(x, y, w, h, rate, color, back)`
-Tile map (`help.mjs 판`, or start `--from hop`, `maze`): `tilemap(['..*..', '#P.^#'], …)` in work.mjs; in main.js `tileMoveX` `tileMoveY` `TILE_HIT` `tileAt(x, y) == TILE_SPIKES` `tileSet` `tileSolid` `CAM_X` `CAM_Y`, the way to something: `tileSeek` `tileNext`
-Drag: once a frame `drag();` then `DRAG_X`, `DRAG_Y` say how far the pressed mouse moved
+Tile map (walls, a camera, finding the way): `help.mjs tilemap`; start `--from hop`, `maze`
+**Things to drag**: `dragMe()` in their `objectClick`: it follows the mouse, the next line runs when let go (`help.mjs 끌기`). Turning: `drag()`
 
 ## work.mjs
 
 Ordinary JavaScript, run while building. `export default { name, speed: 60 (30 for heavy works), scenes, consts: { N: 5 }, data: { MAP: [1, 0] } (constants and lists for main.js: no `let` there), people, objects }`. An object belongs to one scene. A pen drawing lies right behind its object.
 - **`theme('sunset')` first**: the look of buttons, plates, letters, dialogue, the end and `pic.scene()` in one word that fits the wish: sky candy forest space wood paper neon castle ocean school sunset clean spooky retro (clean paper wood: tools and boards).
-- `title('제목', { help, heroes: [picture or [two pictures that move], …], best: 'best', unit: '점', music: 'cute', to: '게임', buttons: [button(…)], start: '시작' })` the whole title scene: letters, start button (id `go`; space and enter too; goes to the next scene by itself), help, behind it the `pic.scene` of that next scene.
+- `title('제목', { help (names every key), heroes: [picture or [two pictures that move], …], best: 'best', unit: '점', music: 'cute', to: '게임', buttons: [button(…)], start: '시작' })` the whole title scene: letters, start button (id `go`; space and enter too; goes to the next scene by itself), help, behind it the `pic.scene` of that next scene.
 - `hud([{ icon: pic.thing('coin'), value: 'score' }, { hearts: 'lives', max: 3 }, { bar: 'hp', max: 100, label: '체력' }, { label: '남은 시간', value: 'Math.ceil(left)', unit: '초' }], { y, down: true, x })` the display along the top (or one below the other at x), of variables of main.js; it follows them by itself. `when: 'bossHp > 0'` in one: seen only while that is true.
 - `ambient('snow')` something moving in the air: snow rain petals leaves bubbles fireflies stars clouds confetti embers notes hearts. `title`, `hud`, `ambient` need no code in main.js. Scenes fade into each other (`fade: false`: not).
 - `sprite(id, { pictures, x, y, scale, rotation, visible, scene, name, sounds })`; without pictures: only a pen.
-- `textBox(id, { text, x, y, fontSize, color, bold, align: 'center' | 'left' | 'right', scene, visible, lineBreak: true, width, height, plate: true })` (`lineBreak`: several lines inside width × height; `plate`: true, a width, or `{ width, height, color }`)
+- `textBox(id, { text, x, y, fontSize, color, bold, align: 'center' | 'left' | 'right', scene, visible, lineBreak: true, width, height, plate: true })` (`lineBreak`: several lines inside width × height, on a plate in its middle; `plate`: true, a width, or `{ width, height, color }`)
 - `button(id, { text, x, y, width, height, color, fontSize, scene, visible })` lights up and clicks by itself; what it does: `on('objectClick', id, …)`. `chosen: 'level == 2'` marks it while that is true; `text: ['녹음', '멈춤'], state: 'REC + 1'` changes its text.
 - `slider(id, { value: 'SPEED', min: 1, max: 9, step: 1, label: '빠르기', x, y, width, color })` sets a variable of main.js.
 - `row([button(…), button(…), slider(…)], { x: 0, y: -115, gap: 10 })` side by side, the whole centred at x, y (`down: true` one below the other): for every group of buttons, colours, choices.
@@ -230,8 +230,8 @@ Ordinary JavaScript, run while building. `export default { name, speed: 60 (30 f
 `pic.animal('cat', { size: 70, pose: 'stand walk1 walk2 jump sit sleep', face: 'smile calm laugh sad angry surprised wink sleep worried', color, view: 'face' })`: cat dog rabbit bear panda fox pig mouse hamster lion tiger cow sheep monkey koala elephant frog chick duck penguin owl. All look to the right.
 `pic.svg(w, h, 'SVG inside')` **for what is special in your work** (the hero, the machine, the boss). House style: rounded shapes, one outline of 2-2.5 in a dark shade of the fill, the large shapes again with `fill="url(#ball)"` (round) or `url(#top)` (flat) as light, `filter="url(#shadow)"` or `url(#glow)` on a `<g>`, eyes with a white dot. A function gives the picture for a pose; 2-3 pictures make it move.
 `pic.person({ size: 90, view: 'full' | 'bust', face (as above), hair: 'short spiky bob long tail curly none', hairColor, skin, shirt, pants, shoes, hat: 'cap crown straw wizard helmet', hatColor, pose: 'stand walk1 walk2 cheer point hold' })` people.
-`pic.scene()` the background of the theme, or `pic.scene('hills', { time: 'day sunset night dawn', seed, ground: 60, color, sun: false })` (`sun: false` when you bring a sun or moon of your own): hills forest city sea beach desert snow jungle farm volcano cave castle graveyard room classroom kitchen shop stage stadium underwater space moon candy sky, calm ones for boards and tools: pattern table paper neon. `pic.bubble(pic.thing('apple', { size: 40 }))` a speech bubble with a picture or a short text in it: what someone wants. `pic.text('제목', { size, color, gradient: [top, bottom], outline })` large letters. `pic.panel(w, h, { color, title })` a plate for texts to stand on.
-Plain: `pic.rect(w, h, color, { radius, border })` `pic.circle(d, color)` `pic.ellipse(w, h, color)` `pic.polygon(w, h, [[x, y], …], color)` `pic.rows(['.##.'], { '#': '#f00' }, { scale })` (pixel art) `pic.file('img/a.png')`; more: `help.mjs 그림`
+`pic.scene()` the background of the theme, or `pic.scene('hills', { time: 'day sunset night dawn', seed, ground: 60, color, sun: false, bare: true })` (`sun`, `bare`: when you bring the sun, the furniture yourself; the floor begins at y = ground - 135): hills forest city sea beach desert snow jungle farm volcano cave castle graveyard room classroom kitchen shop stage stadium underwater space moon candy sky, calm ones for boards and tools: pattern table paper neon. `pic.bubble(pic.thing('apple', { size: 40 }))` a speech bubble with a picture or a short text in it: what someone wants. `pic.text('제목', { size, color, gradient: [top, bottom], outline })` large letters. `pic.panel(w, h, { color, title })` a plate for texts to stand on.
+Plain: `pic.rect(w, h, color, { radius, border })` `pic.circle(d, color)` `pic.ellipse(w, h, color)` `pic.polygon(w, h, [[x, y], …], color)` `pic.rows(['.##.'], { '#': '#f00' }, { scale })` (pixel art) `pic.file('img/a.png')`
 
 **Sounds** `sound('coin')` is enough: jump coin hit hurt explosion shoot kick bounce click select powerup win lose whoosh step tick correct wrong place drop clear door alarm bell splash cheer engine magic type; piano `sound('C4')` `'C#4'` … from C3 to C6, drums `kick_drum snare hihat clap tom`. Own: `sound('snd/a.mp3')` in `sounds`.
 
@@ -245,14 +245,14 @@ Plain: `pic.rect(w, h, color, { radius, border })` `pic.circle(d, color)` `pic.e
 
 ## test.mjs
 
-Everything can be chained; the same seed gives the same run.
+Everything can be chained.
 `t.frames(n)` `t.seconds(s)` `t.press('right', frames)` `t.hold('left', 'space')` (from now on just these; `t.hold()` none) `t.keyDown(k)` `t.keyUp(k)` `t.click('id')` (the third clone seen: `t.click('id', 3)`) `t.click(x, y)` `t.mouse(x, y)` `t.mouseDown(x, y)` `t.mouseUp()` `t.drag(x1, y1, x2, y2, frames)` `t.answer(text)` (for the open `ask`, or the next) `t.next()` (`talk` on to the next choice, `t.next(1)` one line) `t.choose(2)` (also the buttons of `ending`) `t.restart()` (stop and start) `t.clock(7, 29, 55)` (the time of day) · `t.get('score')` `t.set('score', 9)` `t.set('CELLS', [1, 2])` `t.put('hero', x, y)` (one that keeps its place in variables: `t.set`) `t.list('L')` (from 0) `t.object('id')` → `{ x, y, visible, size, rotation, costume, text, vars, clones: […] }` · `t.expect(condition, 'what is wrong, with the value now')` `t.shot('이름')` `t.log(…)`
 Test what the work must do: it moves, counts, ends, starts again; **winning, losing, every special thing once** (the check names the lines nobody passed through). Messages, clones and scenes act in the next frame: `t.frames(3)` after a click. Unknown length: a loop with `t.frames(1)`. To reach a late state set the variables. `t.shot` whatever is worth seeing.
 `t.solve({ keys, goal, lost, progress, who })` tries keys thousands of times: can a level be finished at all? (`help.mjs solve`)
 
 ## Speed
 
-A frame (16 ms, at `speed: 30` 33 ms) has room for about 10,000 blocks. The check estimates it and names the costly functions. Too slow: draw what stays still once, by another object, the rest only when it changed; `speed: 30`; put the loop into a **function** with `let` inside (a local costs a sixth of a global, and `let` inside `on` is one); tables from `work.mjs`. More: `help.mjs 느림`.
+A frame (16 ms, at `speed: 30` 33 ms) has room for about 10,000 blocks. The check estimates it and names the costly functions. Too slow: draw what stays still once, by another object, the rest only when it changed; `speed: 30`; `options: { inner: 0 }` in work.mjs (`let` inside `on` then costs a sixth); tables from `work.mjs`; a board of clones draws itself at a `broadcast`, not every frame. More: `help.mjs 느림`.
 
 ## 3D
 

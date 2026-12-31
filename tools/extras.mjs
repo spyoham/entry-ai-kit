@@ -22,6 +22,9 @@ export const EXTRAS = {
 };
 const FACES = ['calm', 'smile', 'laugh', 'sad', 'angry', 'surprised', 'wink', 'sleep', 'worried'];
 
+/** what covers the whole stage with one colour: a small picture drawn large (one as large as the stage takes 2 MB of the browser's memory) */
+const sheet = (...colours) => ({ scale: 20, pictures: colours.map(([name, colour]) => pic.rect(25, 14, colour, { name })) });
+
 const COLOURS = { gold: '#ffd23f', red: '#ff5a5f', blue: '#4cc9f0', green: '#80ed99', white: '#ffffff', purple: '#c77dff' };
 const STAR = 'M8 0.8 L10 5.6 L15.2 6 L11.2 9.4 L12.5 14.5 L8 11.7 L3.5 14.5 L4.8 9.4 L0.8 6 L6 5.6 z';
 const pieces = () => [
@@ -147,7 +150,7 @@ let FX_FLASH_COLOR = 'white';
 // 화면이 번쩍임
 function flash(color = 'white', strength = 60) { FX_FLASH_COLOR = color; FX_FLASH = strength; }
 `,
-        scene: (n, scene) => ({ objects: [sprite(`fx${n}_flash`, { name: '번쩍임', pictures: ['white', 'red', 'black'].map((c) => pic.rect(480, 270, { white: '#ffffff', red: '#ff2a3a', black: '#000000' }[c], { name: c })), visible: false, scene })], source: `on(['start', 'scene'], 'fx${n}_flash', function () {
+        scene: (n, scene) => ({ objects: [sprite(`fx${n}_flash`, { name: '번쩍임', ...sheet(['white', '#ffffff'], ['red', '#ff2a3a'], ['black', '#000000']), visible: false, scene })], source: `on(['start', 'scene'], 'fx${n}_flash', function () {
     FX_FLASH = 0;
     for (;;) {
         if (FX_FLASH > 0) {
@@ -289,7 +292,7 @@ function ending(title, text = '', a = '다시 하기', b = '', stars = -1) {
                 sprite(`end${n}_star`, { name: '받은 별', visible: false, scene, sounds: [sfx('coin')], pictures: [svgPicture(44, 44, inlay(thing('star', { size: 44, color: '#9aa1b5' }), 0, 0, 44, 44, 'opacity=".45"'), { name: '빈 별' }), svgPicture(44, 44, inlay(thing('star', { size: 44 }), 0, 0, 44, 44), { name: '금별' })] }),
                 sprite(`end${n}_box`, { name: '끝 판', visible: false, scene, pictures: [svgPicture(328, 196, plateSvg(328, 193, { title: ' ', high: 50, radius: look().style === 'gloss' ? 16 : null }), { name: 'ending' })] }),
                 sprite(`end${n}_bits`, { name: '축하 색종이', visible: false, scene, pictures: ['#ff5a5f', '#ffd23f', '#4cc9f0', '#80ed99', '#c77dff'].map((c, i) => svgPicture(10, 7, `<rect x=".5" y=".5" width="9" height="6" rx="1" fill="${c}"/>`, { name: String(i + 1) })) }),
-                sprite(`end${n}_shade`, { name: '어두운 막', visible: false, scene, pictures: [pic.rect(480, 270, '#0b0f22', { name: 'shade' })] }),
+                sprite(`end${n}_shade`, { name: '어두운 막', visible: false, scene, ...sheet(['shade', '#0b0f22']) }),
             ],
             source: `on(['start', 'scene'], 'end${n}_label', function () {
     END_ON = 0;
@@ -357,7 +360,7 @@ on('clone', 'end${n}_star', function (n) {
             if (t == 0) { costume(1); setSize(38); show(); }
             t += 60 / FPS;
             goto((n - 2) * 52, (n == 2 ? 26 : 22) + END_Y);
-            if (n <= END_STARS && t > 26 + n * 14 && costumeIndex() == 1) { costume(2); sound('coin'); t = 100; }
+            if (n <= END_STARS && t > 24 + n * 9 && costumeIndex() == 1) { costume(2); sound('coin'); t = 100; }
             if (costumeIndex() == 2 && t < 112) { setSize(38 + 14 * sind((t - 100) * 15)); }
         } else if (t > 0) { t = 0; hide(); }
     }
@@ -474,7 +477,7 @@ export const VEIL = /^veil\d+_$/;
 export function veils(work) {
     const scenes = work.scenes ?? [];
     if (scenes.length < 2 || work.asIs || work.fade === false) return { objects: [], source: '' };
-    const objects = scenes.map((scene, i) => sprite(`veil${i + 1}_`, { name: '장면이 바뀔 때의 막', visible: false, scene, pictures: [pic.rect(480, 270, look().veil, { name: '막' })] }));
+    const objects = scenes.map((scene, i) => sprite(`veil${i + 1}_`, { name: '장면이 바뀔 때의 막', visible: false, scene, ...sheet(['막', look().veil]) }));
     return { objects, source: `let SCENE_VEIL = 0;
 // 장면이 바뀌면 새 장면이 막 뒤에서 서서히 나타남 (처음 시작할 때는 없음)
 on('scene', [${objects.map((o) => `'${o.id}'`).join(', ')}], function () {

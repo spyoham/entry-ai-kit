@@ -237,7 +237,7 @@ on(['start', 'scene'], '${id}', function () {
         held = down;
     }
 });
-on(['start', 'scene'], '${id}_label', function () { let was = ''; for (;;) { if (${value} != was) { was = ${value}; write(\`${label} \${was}\`); } } });
+on(['start', 'scene'], '${id}_label', function () { let was = '?'; for (;;) { if (${value} != was) { was = ${value}; write(\`${label} \${was}\`); } } });
 `;
     return [knob, words, track];
 }
@@ -317,8 +317,8 @@ ${taller('            ', (l) => last(l.list))}
         }
     }
 });`}
-on(['start', 'scene'], '${id}_high', function () { let was = ''; for (;;) { if (${id}_top != was) { was = ${id}_top; write(was < 10000 ? was : \`\${Math.round(was / 1000) / 10}만\`); } } });
-on(['start', 'scene'], '${id}_half', function () { let was = ''; for (;;) { if (${id}_top != was) { was = ${id}_top; let middle = (was + ${min}) / 2; write(middle < 10000 ? middle : \`\${Math.round(middle / 1000) / 10}만\`); } } });
+on(['start', 'scene'], '${id}_high', function () { let was = '?'; for (;;) { if (${id}_top != was) { was = ${id}_top; write(was < 10000 ? was : \`\${Math.round(was / 1000) / 10}만\`); } } });
+on(['start', 'scene'], '${id}_half', function () { let was = '?'; for (;;) { if (${id}_top != was) { was = ${id}_top; let middle = (was + ${min}) / 2; write(middle < 10000 ? middle : \`\${Math.round(middle / 1000) / 10}만\`); } } });
 `;
     const number = (part, text, py) => textBox(id + part, { name: `${title || '그래프'} 눈금`, text: String(text), x: r1(X + left - 5), y: r1(Y - py), fontSize: 11, align: 'right', color: faint, scene });
     return [number('_high', max, top), number('_half', (max + min) / 2, (top + bottom) / 2), number('_low', min, bottom), pen, sprite(id + '_plate', { name: `${title || '그래프'} 판`, x, y, scene, pictures: [plate] })];
@@ -376,6 +376,8 @@ export function textBox(id, { name = id, text = '', x = 0, y = 0, width = 200, h
     if (text === '' && !entity) text = ' ';          // (Entry shows the name of the object when there is no text)
     if (lineBreak && !entity) text = atWords(text, width, height, fontSize);
     if (!(align in ALIGN)) throw new Error(`textBox ${id}: align is 'left', 'center' or 'right'`);
+    // (one line on a plate that would reach from edge to edge of the stage: a little smaller, so that some room is left)
+    if (plate && !(plate.width > 0 || plate > 1) && !lineBreak && !entity && wide(text, fontSize) > 424) fontSize = Math.max(fontSize * 0.8, Math.floor((424 / wide(text, fontSize)) * fontSize * 2) / 2);
     const { width: pw, height: ph, ...own } = typeof plate === 'object' ? plate ?? {} : { width: plate === true ? undefined : plate };
     // (on a plate: letters that can be read on it, or a plate on which these letters can be read)
     own.color ??= color ? plateFor(color) : look().plate;
@@ -386,6 +388,7 @@ export function textBox(id, { name = id, text = '', x = 0, y = 0, width = 200, h
             textAlign: ALIGN[align], lineBreak, bold, italic, underLine, strike, fontSize, width, height, visible, ...entity },
     };
     if (!plate) return box;
+    if (lineBreak && align === 'center') box.middle = true;         // (placing.mjs)
     if (!visible) throw new Error(`textBox '${id}': plate 는 늘 보이는 글에 붙습니다. 나타났다 사라지는 글의 판은 pic.panel 을 그림으로 가진 sprite 로 따로 둡니다`);
     const lines = String(text).split('\n').length, line = fontSize * 1.2, needs = lineBreak ? width + 24 : String(text).trim() ? Math.ceil(wide(text, fontSize)) + 30 : 0;
     // (never narrower than its text)

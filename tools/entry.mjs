@@ -17,6 +17,7 @@ import { readEnt, findAsset } from './runner/ent.js';
 import { openBrowser, letGo } from './browser.mjs';
 import { keyCode } from './builtins.mjs';
 import { stillDraft } from './draft.mjs';
+import { once } from './history.mjs';
 
 const EDITOR = 'https://playentry.org/ws/new';
 const HERE = 'https://playentry.org/__kit/';        // answered from this computer
@@ -141,6 +142,7 @@ try {
     console.log(`그림: ${path.relative(process.cwd(), picture)}`);
     console.log(code ? '결과: 실패' : '결과: 통과 (실제 엔트리)');
     if (!code && stillDraft(built)) console.log('아직 처음 통과한 그대로인 초안입니다: check 가 적어 준 한 번의 손보기(빈 곳, 나중에 나오는 새것, 스스로 적은 "남은 문제")를 하고 끝냅니다');
+    else if (!code && once(built.dir, 'left')) console.log("보고하기 전에: '남은 문제'나 '더하면 좋을 것'으로 적으려는 것 가운데 스스로 고칠 수 있는 것(겹침, 작은 글, 빠진 것)은 지금 edit 하나로 고칩니다. 없으면 그대로 보고합니다");
 } catch (e) {
     code = 2;
     console.error('실제 엔트리에서 확인하지 못했습니다: ' + String(e.message).split('\n')[0]);

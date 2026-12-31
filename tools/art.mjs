@@ -154,7 +154,7 @@ ${front ? `<path d="${front}" fill="${css(hairColor)}" stroke="${hairLine}" stro
     const arm = (x, turn, s) => `<g transform="rotate(${s * turn} ${x} 47)"><rect x="${x - 4}" y="44" width="8" height="19" rx="4" fill="${light(shirt, 0.08)}" stroke="${shirtLine}" stroke-width="1.4"/><circle cx="${x}" cy="65" r="4.2" fill="${css(skin)}" stroke="${line}" stroke-width="1.2"/></g>`;
     const k = size / 100;
     const over = Math.max(0, above - 1);
-    return svgPicture(round(84 * k), round(size * (1 + over / 100)), `<g transform="scale(${k}) translate(42 ${4 + over})"><ellipse cy="93" rx="20" ry="3" fill="#000" opacity=".22"/>${leg(-6, a)}${leg(6, b)}
+    return Object.assign(svgPicture(round(84 * k), round(size * (1 + over / 100)), `<g transform="scale(${k}) translate(42 ${4 + over})"><ellipse cy="93" rx="20" ry="3" fill="#000" opacity=".22"/>${leg(-6, a)}${leg(6, b)}
 ${arm(side ? -8 : -15, left, 1)}<path d="M-14 48 Q-14 41 -6 41 H6 Q14 41 14 48 V64 Q14 70 8 70 H-8 Q-14 70 -14 64 z" fill="${css(shirt)}" stroke="${shirtLine}" stroke-width="1.6"/><path d="M-14 48 Q-14 41 -6 41 H6 Q14 41 14 48 V64 Q14 70 8 70 H-8 Q-14 70 -14 64 z" fill="url(#top)" opacity=".5"/>${arm(side ? 6 : 15, right, -1)}
-<g transform="translate(0 23)">${head}</g></g>`, { name });
+<g transform="translate(0 23)">${head}</g></g>`, { name }), size >= 80 ? { stands: true } : {});
 }

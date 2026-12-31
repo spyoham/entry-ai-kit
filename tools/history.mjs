@@ -87,6 +87,14 @@ export function passes(dir) {
     return { count: good.length, now: same(good.at(-1)), changed };
 }
 
+/** true the first time it is asked about a work, false from then on: for what is told once */
+export function once(dir, what) {
+    const f = path.join(homeOf(dir), what + '.told');
+    if (fs.existsSync(f)) return false;
+    try { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, ''); } catch { /* then it is told again */ }
+    return true;
+}
+
 const known = (home, n) => { const x = readLog(home).find((s) => s.n === n); if (!x) throw new Error(`${n}번은 없습니다: 번호 없이 돌리면 목록이 나옵니다`); return x; };
 
 /** Brings a state back. -> the names of the files that were written or removed */

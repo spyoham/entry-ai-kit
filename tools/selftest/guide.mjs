@@ -25,15 +25,18 @@ export function checkGuide() {
     const rest = fs.readFileSync(path.join(ROOT, 'docs/10-그-밖의-블록.md'), 'utf8');        // (what is seldom used is told there)
     // (the camera, the rooms seen from inside, going with music: AGENTS.md only names the word to look up)
     const second = fs.readFileSync(path.join(ROOT, 'docs/02-내장-함수.md'), 'utf8'), told = (n) => second.includes('`' + n + '(');
+    // (a map of tiles: help.mjs tilemap shows this part of docs/03)
+    const third = fs.readFileSync(path.join(ROOT, 'docs/03-작품-구성.md'), 'utf8'), map = third.slice(third.indexOf('(`tilemap`)')).split('\n## ')[0], laid = (n) => map.includes('`' + n + '`') || map.includes('`' + n + '(');
     // (seldom needed: help.mjs finds them)
-    const seldom = new Set('objectClicked hideAnswer timerHide costumeIndex volumeNow turnDirection prevCostume resetSize flipX flipY think changePenSize soundSpeed prevScene stopThread stopOthers stopObject varShow varHide listShow listHide frac str countOf upper lower reverse bool hypot sign trunc cbrt log2 log10 expo pow gcd lcm isPrime root direction distanceTo setDirection bounce append changeVolume nextScene stopAll sqr'.split(' '));
+    const seldom = new Set('objectClicked hideAnswer timerHide costumeIndex volumeNow turnDirection prevCostume resetSize flipX flipY think changePenSize soundSpeed prevScene stopThread stopOthers stopObject varShow varHide listShow listHide frac str countOf upper lower reverse bool hypot sign trunc cbrt log2 log10 expo pow gcd lcm isPrime root direction distanceTo setDirection bounce append changeVolume nextScene stopAll sqr timerStart'.split(' '));
     for (const n of seldom) if (!told(n) && !new RegExp(`(?<!\\w)${n}(?!\\w)`).test(second)) bad.push(`docs/02 에 ${n} 이 없음`);
     for (const [n, b] of Object.entries(BUILTINS)) if (seldom.has(n)) continue; else if (b.soft ? !rest.includes('`' + n + '(') : !has(n) && !unsaid.includes(n)) bad.push(`내장 함수 ${n} 이 없음`);
-    for (const [n, p] of partIndex()) if (p.kind === 'function' && p.file !== '3d.js' && !seldom.has(n) && !/^(tileTry|tileStep|fpEdge|fpWall|fpWalls|landPass|landRow|landBehind|landPoints|landTree)$/.test(n) && !(/^(camera|time|rooms|land)\.js$/.test(p.file) ? told : has)(n)) bad.push(`부품 ${n} 이 없음`);
-    const third = fs.readFileSync(path.join(ROOT, 'docs/03-작품-구성.md'), 'utf8'), rare = ['ring', 'star', 'gradient', 'layers', 'paint'];
+    for (const [n, p] of partIndex()) if (p.kind === 'function' && p.file !== '3d.js' && !seldom.has(n) && !/^(tileTry|tileStep|fpEdge|fpWall|fpWalls|landPass|landRow|landBehind|landPoints|landTree)$/.test(n) && !(/^(camera|time|rooms|land)\.js$/.test(p.file) ? told : p.file === 'tile.js' ? laid : has)(n)) bad.push(`부품 ${n} 이 없음`);
+    const rare = ['ring', 'star', 'gradient', 'layers', 'paint'];
     for (const n of Object.keys(pic)) if (n !== 'blank' && !(rare.includes(n) ? third : text).includes(`pic.${n}(`)) bad.push(`pic.${n} 이 없음`);
     for (const n of Object.keys(JSON.parse(fs.readFileSync(path.join(ROOT, 'tools/sfx/list.json'), 'utf8')))) if (!has(n.replace(/^bgm_/, ''))) bad.push(`소리 ${n} 이 없음`);
-    for (const n of [...Object.keys(EXTRAS), 'sprite', 'textBox', 'button', 'slider', 'row', 'graph', 'tilemap', 'views', 'theme', 'title', 'hud', 'ambient']) if (!text.includes(`${n}(`)) bad.push(`부품 ${n} 이 없음`);
+    for (const n of [...Object.keys(EXTRAS), 'sprite', 'textBox', 'button', 'slider', 'row', 'graph', 'views', 'theme', 'title', 'hud', 'ambient']) if (!text.includes(`${n}(`)) bad.push(`부품 ${n} 이 없음`);
+    if (!text.includes('`help.mjs tilemap`')) bad.push('부품 tilemap 이 없음');
     for (const [what, names] of [['theme', Object.keys(THEMES)], ['pic.scene', KINDS], ['pic.thing', THING_NAMES], ['pic.animal', ANIMALS], ['ambient', AIRS]]) for (const n of names) if (!has(n)) bad.push(`${what}: ${n} 이 없음`);
     const about3d = fs.readFileSync(path.join(ROOT, 'docs/07-3D.md'), 'utf8');
     for (const n of Object.keys(model)) if (!['Model', 'actor'].includes(n) && !new RegExp(`(?<!\\w)${n}(?!\\w)`).test(about3d)) bad.push(`docs/07: model.${n} 이 없음`);

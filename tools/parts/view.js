@@ -18,7 +18,7 @@ let DRAG_Y = 0;
 let dragOn = 0;
 let dragLastX = 0;
 let dragLastY = 0;
-// 한 프레임에 한 번: 마우스를 누른 채 움직인 만큼을 DRAG_X, DRAG_Y에 (누르지 않으면 0)
+// 돌려 보기용, 작품에서 한 곳만 한 프레임에 한 번: 마우스를 누른 채 움직인 만큼을 DRAG_X, DRAG_Y에 (누르지 않으면 0). 물건을 끌어 옮기는 것은 dragMe()
 function drag() {
     DRAG_X = 0;
     DRAG_Y = 0;

@@ -22,6 +22,39 @@ export class CompileErrors extends Error {
 // JavaScript's Math functions that a part (tools/parts/math.js) does
 export const MATH_PARTS = { pow: 'pow', atan2: 'atan2d', hypot: 'hypot', sign: 'sign', trunc: 'trunc', exp: 'expo', log10: 'log10', log2: 'log2', cbrt: 'cbrt' };
 
+const lineAt = (node) => node?.loc?.start?.line ?? 0;
+/** drag() of tools/parts/view.js called by several things of a scene: only the first of them in a frame gets the way of the mouse */
+function draggedTwice(ast, sceneOf) {
+    const calls = (body, names) => { let at = null; visit(body, (n) => { if (n.type === 'CallExpression' && names.has(n.callee.name)) at ??= n; }); return at; };
+    const part = ast.body.find((s) => s.type === 'FunctionDeclaration' && s.id.name === 'drag');
+    let kits = false;
+    if (part) visit(part, (n) => { if (n.type === 'Identifier' && n.name === 'dragLastX') kits = true; });
+    if (!kits) return [];
+    const names = new Set(['drag', ...ast.body.filter((s) => s.type === 'FunctionDeclaration' && s !== part && calls(s.body, new Set(['drag']))).map((s) => s.id.name)]), by = new Map();
+    let first = null;
+    for (const st of ast.body) {
+        const on = st.type === 'ExpressionStatement' && st.expression.type === 'CallExpression' && st.expression.callee.name === 'on' ? st.expression : null, at = on?.arguments[2] && calls(on.arguments[2], names);
+        if (!at) continue;
+        first ??= at;
+        for (const id of on.arguments[1]?.type === 'ArrayExpression' ? on.arguments[1].elements : [on.arguments[1]]) if (typeof id?.value === 'string') { const k = sceneOf(id.value); by.set(k, (by.get(k) ?? new Set()).add(id.value)); }
+    }
+    const many = [...by.values()].find((s) => s.size > 1);
+    if (!many) return [];
+    const [a, b] = many;
+    return [{ line: lineAt(first), message: `drag() 는 돌려 보기용이라 한 프레임에 한 번만 셉니다: ${[...many].slice(0, 4).join(', ')}${many.size > 4 ? ` 등 ${many.size}개` : ''} 가 저마다 부르면 먼저 부른 하나만 움직입니다. 물건을 끌게 하는 것은 on('objectClick', ['${a}', '${b}'], function () { dragMe(); … }) (node tools/help.mjs 끌기)` }];
+}
+/** ['', 'a', 'b']: a list whose place 0 was filled up, as if lists began there */
+function filledUp(ast) {
+    const lists = [];
+    for (const st of ast.body) if (st.type === 'VariableDeclaration') for (const d of st.declarations) if (d.init?.type === 'ArrayExpression' && d.init.elements.length > 2) lists.push([d.id.name, d.init.elements.map((e) => (e?.type === 'Literal' ? e.value : undefined)), d]);
+    const shifted = new Set();
+    visit(ast, (n) => { if (n.type === 'MemberExpression' && n.computed) visit(n.property, (m) => { if (m.type === 'BinaryExpression' && m.operator === '+' && (m.right.value === 1 || m.left.value === 1)) shifted.add(n.object.name); }); });
+    const text = lists.find(([name, v]) => v[0] === '' && v.slice(1).every((x) => typeof x === 'string' && x !== '') && !shifted.has(name));
+    if (!text) return [];
+    const like = lists.filter(([name, v]) => name !== text[0] && v.length === text[1].length && (v[0] === 0 || v[0] === '') && !shifted.has(name)).map(([name]) => name);
+    return [{ line: lineAt(text[2]), message: `리스트는 1번부터입니다: ${text[0]}[1] 이 빈 글 '' 입니다. 0번을 채우려고 넣은 것이면 맨 앞의 '' 를 뺍니다${like.length ? ` (길이가 같은 ${like.slice(0, 5).join(', ')} 의 첫 값도)` : ''}` }];
+}
+
 // options
 //   consts        names the sources may use as constants
 //   objects       ids of the work's objects, scenes: { name: id }
@@ -35,8 +68,9 @@ export const MATH_PARTS = { pow: 'pow', atan2: 'atan2d', hypot: 'hypot', sign: '
 //   asIs          true for a work that came from elsewhere (tools/import.mjs): what Entry can do and a new work should not is only told,
 //                 and x += 1 is Entry's own block for it (change_variable) where a new work gets x = x + 1
 //   loose         names of variables that others change too (the person with a slider, other players)
+//   inner         from this line on the scripts are the kit's own (0: all): those that run on and on become functions
 //   fastPlus, constPool, skipZeroInit, funcWeights: see docs/06-최적화.md
-export function compileProgram(sources, { opener = {}, through = null, consts: extConsts = {}, funcWeights = {}, tessvm = false, fastPlus = false, constPool = false, plainNumbers = !tessvm, skipZeroInit = false, objects = null, scenes = {}, info = {}, tables = {}, names = {}, nameArgs = {}, comments = true, nameOf = (id) => id, speed = 60, blankLists = [], data = {}, loose = [], asIs = false } = {}) {
+export function compileProgram(sources, { inner = Infinity, opener = {}, through = null, consts: extConsts = {}, funcWeights = {}, tessvm = false, fastPlus = false, constPool = false, plainNumbers = !tessvm, skipZeroInit = false, objects = null, scenes = {}, info = {}, tables = {}, names = {}, nameArgs = {}, comments = true, nameOf = (id) => id, speed = 60, blankLists = [], data = {}, loose = [], asIs = false } = {}) {
     const errors = [];
     const warnings = [];
     const lineOf = (node) => node?.loc?.start?.line ?? 0;
@@ -85,6 +119,22 @@ export function compileProgram(sources, { opener = {}, through = null, consts: e
         delete n.expression;
         Object.assign(n, when(is('<', v), 270, when(is('>', structuredClone(v)), 90)));
     });
+    // the stopwatch of Entry goes only after it was started: timerReset() alone leaves it at 0
+    if (!asIs) {
+        const resets = [];
+        let read = null, started = false;
+        visit(ast, (n) => {
+            const name = n.type === 'CallExpression' && n.callee.type === 'Identifier' ? n.callee.name : '';
+            if (name === 'timer') read ??= n;
+            if (name === 'timerStart' || (name === 'block' && /timer/.test(n.arguments[0]?.value ?? ''))) started = true;
+            if (n.type === 'ExpressionStatement' && n.expression.type === 'CallExpression' && n.expression.callee.name === 'timerReset') resets.push(n);
+        });
+        if (read && !started) {
+            if (!resets.length) warnings.push({ line: lineOf(read), message: "timer() 는 timerStart() 를 부른 뒤부터 갑니다. 어디에도 없어 늘 0입니다: 재기 시작하는 곳에 timerReset(); timerStart();" });
+            for (const n of resets) { const { loc, expression } = n; delete n.expression; Object.assign(n, { type: 'BlockStatement', body: [{ type: 'ExpressionStatement', loc, expression }, { type: 'ExpressionStatement', loc, expression: { type: 'CallExpression', loc, callee: { type: 'Identifier', name: 'timerStart', loc }, arguments: [], optional: false } }] }); }
+        }
+    }
+    if (!asIs) warnings.push(...draggedTwice(ast, (id) => info[id]?.scene ?? ''), ...filledUp(ast));
     // on('start', ['a', 'b'], ...) with cloneSelf(values) in it: one for each object, so that each gives its own clones their values
     ast.body = ast.body.flatMap((st) => {
         const call = st.type === 'ExpressionStatement' && st.expression.type === 'CallExpression' && st.expression.callee.name === 'on' ? st.expression : null, ids = call?.arguments[1];
@@ -187,11 +237,12 @@ export function compileProgram(sources, { opener = {}, through = null, consts: e
     });
 
     // The first scene begins when the work starts, and Entry has no event for that: on('scene', ...) of an object of the first
-    // scene runs then too, unless the object has an on('start') of its own
+    // scene runs then too, unless the object has an on('start') of its own (on(['start', 'scene'], ...) is none: buttons are made with it)
     // (and only then, when nothing leads back to it)
+    const same = (a, event) => handlers.some((o) => o.event === event && o.object === a.object && o.node === a.node), alone = new Set(handlers.filter((k) => k.event === 'start' && !same(k, 'scene')).map((k) => k.object));
     let back1 = false;
     visit(ast.body, (n) => { if (n.type === 'CallExpression' && (n.callee.name === 'prevScene' || (n.callee.name === 'scene' && !(n.arguments[0] && isConstExpr(n.arguments[0]) && scenes[evalConst(n.arguments[0])] !== Object.values(scenes)[0])))) back1 = true; });
-    for (const h of handlers.filter((k) => k.event === 'scene' && info[k.object]?.first && !handlers.some((s) => s.event === 'start' && s.object === k.object))) handlers.splice(handlers.indexOf(h), back1 ? 0 : 1, { ...h, event: 'start', body: structuredClone(h.body) });
+    for (const h of handlers.filter((k) => k.event === 'scene' && info[k.object]?.first && !alone.has(k.object) && !same(k, 'start'))) handlers.splice(handlers.indexOf(h), back1 ? 0 : 1, { ...h, event: 'start', body: structuredClone(h.body) });
     if (empty.length) handlers.unshift({ event: 'start', object: first, node: empty[0][1], body: empty.map(([name, d]) => ({ type: 'ExpressionStatement', loc: d.loc, expression: { type: 'AssignmentExpression', operator: '=', loc: d.loc, left: { type: 'Identifier', name, loc: d.loc }, right: { type: 'Literal', value: '', loc: d.loc } } })) });
 
     // (effects lie over everything for a moment, and Entry gives a click only to what is in front: they hand it on, extras.mjs)
@@ -227,6 +278,26 @@ export function compileProgram(sources, { opener = {}, through = null, consts: e
     const selfIn = (body) => calledIn(body).some((n) => n.callee.name === 'cloneSelf');
     for (const h of handlers) if (selfIn(h.body) || calledIn(h.body).some((n) => funcs.has(n.callee.name) && selfIn(funcs.get(n.callee.name).node.body))) cloned.add(h.object);
 
+    // ---------------- scripts that run as functions ----------------
+    // A variable of a function is set in a fifth of the time that Entry needs for another one, and a clone does not bring a copy
+    // of it along: what runs on and on with variables of its own becomes a function of the work, called where it stood.
+    const moved = new Map();        // name of the function -> the scripts whose body it is
+    for (const h of handlers) {
+        if (!(lineOf(h.node) >= inner) || !yieldsIn(h.body)) continue;
+        let own = false;
+        visit(h.body, (n) => { if (n.type === 'VariableDeclaration') own = true; });
+        if (!own) continue;
+        const { loc } = h.node, twin = [...moved].find(([, list]) => list[0].node === h.node && list[0].object === h.object), name = twin?.[0] ?? `$run${moved.size + 1}`;
+        if (!twin) {
+            const nth = [...moved.values()].filter(([k]) => k.object === h.object).length;
+            funcs.set(name, { id: newId(), name, says: `하는 일: ${nameOf(h.object)}${nth ? ' ' + (nth + 1) : ''}`, object: h.object, native: false, node: { type: 'FunctionDeclaration', loc, body: { type: 'BlockStatement', loc, body: h.body } }, params: [], bools: [], shadow: new Set(), paramIds: [], value: false, locals: new Map(), yields: true });
+            moved.set(name, []);
+        }
+        moved.get(name).push(h);
+        h.kept = h.body;
+        h.body = [{ type: 'ExpressionStatement', loc, expression: { type: 'CallExpression', loc, callee: { type: 'Identifier', name, loc }, arguments: [], optional: false } }];
+    }
+
     const OPS = { '+': 'PLUS', '-': 'MINUS', '*': 'MULTI', '/': 'DIVIDE' };
     const CMP = { '==': 'EQUAL', '===': 'EQUAL', '!=': 'NOT_EQUAL', '!==': 'NOT_EQUAL', '<': 'LESS', '<=': 'LESS_OR_EQUAL', '>': 'GREATER', '>=': 'GREATER_OR_EQUAL' };
 
@@ -234,8 +305,7 @@ export function compileProgram(sources, { opener = {}, through = null, consts: e
     // Entry reads a variable of a function as `value || 0`: an empty text in it comes back as 0. The variables that may
     // hold one are kept outside the function instead (hidden, one for the whole work).
     // blank: names of globals and lists, 'f:name' for the variables and parameters of a function f, 'f@' for what it gives
-    const blank = new Set([...empty.map(([n]) => n), ...blankLists, ...[...lists].filter(([, l]) => l.init.includes('')).map(([n]) => n)]);
-    for (const f of funcs.values()) { f.names = new Set(f.params); visit(f.node.body, (n) => { if (n.type === 'VariableDeclaration') for (const d of n.declarations) f.names.add(d.id.name); }); f.texts = new Map(); }
+    const blank = new Set();
     const keyIn = (f, name) => (f?.names.has(name) ? `${f.name}:${name}` : name);
     function mayBeEmpty(n, f) {
         const go = (x) => mayBeEmpty(x, f);
@@ -256,6 +326,10 @@ export function compileProgram(sources, { opener = {}, through = null, consts: e
         }
         return false;
     }
+    const findBlank = () => {
+    blank.clear();
+    for (const n of [...empty.map(([n]) => n), ...blankLists, ...[...lists].filter(([, l]) => l.init.includes('')).map(([n]) => n)]) blank.add(n);
+    for (const f of funcs.values()) { f.names = new Set(f.params); visit(f.node.body, (n) => { if (n.type === 'VariableDeclaration') for (const d of n.declarations) f.names.add(d.id.name); }); f.texts = new Map(); }
     for (let size = -1; size !== blank.size;) {
         size = blank.size;
         const look = (body, f) => visit(body, (n) => {
@@ -272,6 +346,12 @@ export function compileProgram(sources, { opener = {}, through = null, consts: e
         for (const f of funcs.values()) look(f.node.body, f);
         for (const h of handlers) look(h.body, null);
     }
+    };
+    findBlank();
+    // (a script of clones or of several events that keeps such a text stays a script: each of them has its own there)
+    const stay = [...moved].filter(([name, [h, more]]) => (more || h.event === 'clone' || cloned.has(h.object)) && [...funcs.get(name).names].some((n) => blank.has(`${name}:${n}`)));
+    for (const [name, list] of stay) { funcs.delete(name); for (const h of list) h.body = h.kept; }
+    if (stay.length) findBlank();
     // a function that calls itself, or that waits and runs for several at once, would mix them up
     for (const f of funcs.values()) {
         const held = [...f.names].filter((n) => blank.has(`${f.name}:${n}`) && !f.params.includes(n));
@@ -1005,8 +1085,8 @@ export function compileProgram(sources, { opener = {}, through = null, consts: e
     const outFunctions = [];
     for (const f of funcs.values()) guard(f.node, () => {
         curLine = lineOf(f.node);
-        const about = notes.get(curLine);
-        notes.delete(curLine);
+        const about = f.says ? null : notes.get(curLine);
+        if (!f.says) notes.delete(curLine);
         // parameters that get assigned are copied to a local of the same name
         const { shadow } = f;
         f.noPool = !/"type":"(While|For|ForOf)Statement"/.test(JSON.stringify(f.node.body, (k, v) => (k === 'loc' ? undefined : v)));
@@ -1035,7 +1115,7 @@ export function compileProgram(sources, { opener = {}, through = null, consts: e
         if (!blocks.length) blocks.push(B('_if', [B('False', []), null], [[]]));
         // parameter chain
         // (names: { shoot: '%1 쪽으로 %2 만큼 쏘기' } says how it reads; else its name and then what it takes)
-        const says = names[f.name] ?? f.name, parts = says.split(/%(\d+)/).map((t, i) => (i % 2 ? Number(t) - 1 : t.trim()));
+        const says = names[f.name] ?? f.says ?? f.name, parts = says.split(/%(\d+)/).map((t, i) => (i % 2 ? Number(t) - 1 : t.trim()));
         for (let i = 0; i < f.params.length; i++) if (!parts.includes(i)) parts.push(i);
         const order = parts.filter((p) => typeof p === 'number');
         if (order.some((p, i) => p !== i)) err(f.node, `names.${f.name}: %1 … %${f.params.length} 은(는) 하나씩 차례대로 적습니다 ('${says}')`);

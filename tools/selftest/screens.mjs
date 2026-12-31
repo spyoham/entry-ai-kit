@@ -64,7 +64,7 @@ export async function checkScreens() {
     const small = fs.mkdtempSync(path.join(os.tmpdir(), 'entry-ai-kit-'));
     try {
         const kit = url.pathToFileURL(path.join(ROOT, 'tools/kit.mjs')).href;
-        const build = async (work, main, host) => { fs.writeFileSync(path.join(small, 'work.mjs'), `import { sprite, pic, ambient } from ${JSON.stringify(kit)};\nexport default ${work};\n`); fs.writeFileSync(path.join(small, 'main.js'), main); const r = await buildWork(small, { out: path.join(small, 'x.ent') }); return Object.assign(new Run(await loadEnt(r.file), { names: r.names, host, watch: r.watch }), { told: r.warnings, dull: function () { return livelyHints(r.watch, [this.lively.told]); } }); };
+        const build = async (work, main, host) => { fs.writeFileSync(path.join(small, 'work.mjs'), `import { sprite, pic, ambient, title, button, hud } from ${JSON.stringify(kit)};\nexport default ${work};\n`); fs.writeFileSync(path.join(small, 'main.js'), main); const r = await buildWork(small, { out: path.join(small, 'x.ent') }); return Object.assign(new Run(await loadEnt(r.file), { names: r.names, host, watch: r.watch }), { told: r.warnings, dull: function () { return livelyHints(r.watch, [this.lively.told]); } }); };
         const code = `let left = 1, n = 0;\non('scene', 'a', function () { left = 1; n = 0; while (left > 0) { left -= 1 / FPS; nextFrame(); } waitUntil(key('space')); scene('장면 1'); });\non('scene', 'b', function () { while (left > 0) { n += 1; waitSec(0.2); } });\n`;
         const one = await build(`{ name: 'x', objects: [sprite('a', { pictures: [pic.circle(20, '#fff')] }), sprite('b', { pictures: [pic.circle(20, '#000')] })] }`, code);
         one.frames(100).press('space', 2).frames(100);
@@ -74,6 +74,19 @@ export async function checkScreens() {
         const late = await build(turned, code);
         late.frames(100).press('space', 2).frames(100);
         if (late.get('n') < 4 || late.stale.length) bad.push(`앞에 있는 오브젝트가 먼저 묻는 작품: 둘째 판에 ${late.get('n')}번, ${late.stale}`);
+        // (the title begins with a key too, after it was let go; code of one's own at a button of the first scene runs when the work starts)
+        const keys = await build("{ name: 'x', scenes: ['제목', '게임'], objects: [title('가나'), button('b', { text: '가', y: -100, scene: '제목' }), sprite('a', { scene: '게임', pictures: [pic.circle(20, '#fff')] })] }", `let n = 0, seen = 0;\non('scene', 'b', function () { seen += 1; });\non('scene', 'a', function () { n += 1; waitSec(1); scene('제목'); });\n`);
+        const began = []; keys.keyDown('space').frames(20); began.push(keys.get('n')); keys.keyUp('space').frames(5).press('space', 3).frames(20); began.push(keys.get('n')); keys.frames(90).press('enter', 3).frames(20); began.push(keys.get('n'), keys.get('seen'));
+        if (began.join() !== '0,1,2,2') bad.push(`제목에서 키로 시작하기: ${began} (바란 것 0,1,2,2)`);
+        // (a display that says no scene goes where its numbers change: not where a game is only made ready)
+        const stands = async (scenes, items, main) => {
+            const r = await build(`{ name: 'x', scenes: ${JSON.stringify(scenes)}, objects: [${scenes[0] === '제목' ? "title('가나'), " : ''}${scenes.map((c, i) => `sprite('s${i}', { scene: '${c}', pictures: [pic.circle(20, '#fff')] })`)}, hud([${items}])] }`, 'let n = 0;\nfunction more() { n += 1; }\n' + main), t = r.vm.targets.find((x) => /^hud\d+$/.test(x.id));
+            return `${r.vm.scenes.find((x) => x.id === t.sceneId).name} ${r.told.filter((w) => /hud 는 그 값/.test(w)).length}`;
+        };
+        const N = "{ label: '수', value: 'n' }", MORE = "', function () { more(); });\n", where = [
+            await stands(['제목', '고르기', '놀이'], N, "on('scene', 's1', function () { n = 0; });\non('scene', 's2" + MORE), await stands(['제목', '놀이', '끝'], N, "on('scene', 's1" + MORE), await stands(['놀이', '끝'], N, "on('scene', 's0" + MORE),
+            await stands(['제목', '고르기', '놀이'], N, "on('scene', 's1', function () { n = 5; });\n"), await stands(['제목', '고르기', '놀이'], "{ label: '시간', value: 'Math.floor(timer())' }", "on('scene', 's2', function () { timerReset(); });\n")];
+        if (where.join(' · ') !== '놀이 1 · 놀이 0 · 놀이 1 · 고르기 0 · 놀이 1') bad.push(`장면을 적지 않은 hud 의 자리: ${where.join(' · ')}`);
         const two = await build(turned, code.replace('{ left = 1; n = 0;', '{ nextFrame(); nextFrame(); left = 1; n = 0;'));
         two.frames(100).press('space', 2).frames(100);
         if (two.stale.length !== 1 || !/on\('scene', 'b'/.test(two.stale[0])) bad.push(`둘째 판에 곧바로 끝나는 코드를 알리지 않음: ${two.stale}`);

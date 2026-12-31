@@ -10,7 +10,8 @@ export default {
         textBox('under', { text: '가려진 글', y: 0, fontSize: 18, color: '#ffffff' }),
         textBox('good', { text: '잘 보이는 글', y: -90, fontSize: 18, color: '#ffffff' }),
         // two plates with one text far up on each: a box of several lines with only one, and a text that is not in the middle
-        textBox('upper', { text: '한 줄뿐인 글', x: -140, y: 78, fontSize: 15, color: '#ffffff', lineBreak: true, width: 150, height: 80, plate: 170 }),
+        textBox('upper', { text: '한 줄뿐인 글', x: -140, y: 78, fontSize: 15, color: '#ffffff', lineBreak: true, width: 150, height: 80 }),
+        sprite('upper_plate', { x: -140, y: 78, pictures: [pic.panel(170, 100, { color: '#1b1b3a' })] }),
         textBox('high', { text: '위쪽의 글', x: 150, y: 103, fontSize: 15, color: '#ffffff' }),
         sprite('tall', { x: 150, y: 78, pictures: [pic.panel(130, 90, { color: '#1b1b3a' })] }),
         textBox('titled', { text: '제목 아래의 글', x: 150, y: -70, fontSize: 15, color: '#ffffff' }),
@@ -22,6 +23,8 @@ export default {
         // a pen that begins its thick line anew in every frame, a leaf that is squashed and pulled by the same number again and again
         sprite('brush', { x: -220, y: -70 }),
         sprite('leaf', { x: -190, y: -115, pictures: [pic.circle(24, '#80ed99')] }),
+        // drawn 12 large and shown twice as large
+        sprite('swollen', { x: 226, y: 8, pictures: [pic.svg(12, 12, '<rect width="12" height="12" fill="#f4a261"/>')] }),
         // (one that code moves stays where it is: 'lost' is hidden behind it)
         sprite('mover', { pictures: [pic.rect(480, 270, '#20243a')] }),
         sprite('lost', { pictures: [pic.circle(40, '#e63946')] }),
@@ -42,6 +45,14 @@ export default {
         textBox('edge', { scene: '둘째', text: '아래', x: 0, y: -125, fontSize: 14, color: '#ffffff', plate: { width: 60, height: 34, color: '#1b1b3a' } }),
         button('cutoff', { scene: '둘째', text: '잘린 단추', x: -205, y: -122, width: 110, height: 24, sound: false }),
         textBox('letter', { scene: '둘째', text: '떨어지는 글', fontSize: 14, color: '#ffffff', visible: false }),
+        // small texts one below the other as on a scale, two that lie on each other; two things to drag that hide each other, and one that hardly touches them
+        textBox('near1', { scene: '둘째', text: '120', x: 215, y: 120, fontSize: 11, color: '#ffffff' }),
+        textBox('near2', { scene: '둘째', text: '60', x: 215, y: 104, fontSize: 11, color: '#ffffff' }),
+        textBox('twice1', { scene: '둘째', text: '겹친', x: 215, y: -20, fontSize: 12, color: '#ffffff' }),
+        textBox('twice2', { scene: '둘째', text: '글자', x: 215, y: -14, fontSize: 12, color: '#ffffff' }),
+        sprite('cup', { scene: '둘째', x: -7, y: -45, pictures: [pic.circle(44, '#e9c46a')] }),
+        sprite('hat', { scene: '둘째', x: 18, y: -45, pictures: [pic.circle(44, '#f4a261')] }),
+        sprite('cap', { scene: '둘째', x: 51, y: -45, pictures: [pic.circle(44, '#8ecae6')] }),
         sprite('asker', { scene: '둘째', x: -60, y: 45, pictures: [pic.circle(30, '#ffd166')] }),
         sprite('ball', { scene: '둘째', x: 60, y: 60, pictures: [pic.circle(50, '#e63946')] }),
         sprite('giant', { scene: '둘째', x: -150, y: -10, pictures: [pic.circle(90, '#2a9d8f')] }),

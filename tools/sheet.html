@@ -32,14 +32,14 @@ const AUTO = [5, 60, 180, 420, 900];        // when the test takes no pictures i
 const MOST = 9;
 
 // record: { shot, every, count }: from the shot of that name on a picture every so many frames, laid in #frames (tools/thumb.mjs)
-window.runTest = async ({ test, frames, seed, all, quiet, tessvm, plays, names, watch = null, added = [], record = null }) => {
+window.runTest = async ({ test, frames, seed, all, quiet, tessvm, plays, names, watch = null, added = [], drawn = null, record = null }) => {
     const style = document.createElement('style');
     style.textContent = OVERLAY_CSS;
     document.head.append(style);
     const { project, files } = await readEnt(new Uint8Array(await (await fetch('/work.ent')).arrayBuffer()));
     const run = new Run(project, { seed, tessvm, start: false, names, watch, plays, searching: false, host: { measureText: measureTextBox } });
     run.bounds = textBounds;
-    run.tell = { all, quiet, added };
+    run.tell = { all, quiet, added, drawn };
     const vm = run.vm;
     await loadAssets(vm.model, async (asset, kind) => {
         const hit = kind === 'image' && findAsset(files, asset, kind);
@@ -64,13 +64,15 @@ window.runTest = async ({ test, frames, seed, all, quiet, tessvm, plays, names, 
     };
     // (the veil out of which a new scene comes is not in the pictures)
     const unveiled = (f) => { const on = vm.targets.filter((t) => /^veil\d+_$/.test(t.id) && t.entity.visible); for (const t of on) t.entity.visible = false; try { return f(); } finally { for (const t of on) t.entity.visible = true; } };
+    // (the golden stars of ending(…) come one after the other: a picture may be too early for all of them)
+    const early = () => { const stars = vm.targets.filter((t) => /^end\d+_star$/.test(t.id) && t.sceneId === vm.sceneId).flatMap((t) => t.clones.filter((e) => e.visible)); if (!stars.length) return ''; const want = Math.min(3, Number(run.get('END_STARS')) || 0), gold = stars.filter((e) => e.picture !== e.target.pictures[0]).length; return gold < want ? `, 별 ${want}개가 뜨는 중` : ''; };
     const take = (name) => unveiled(() => {
         run.look(name);
         screen();
         const image = renderer.snapshot();
         if (vm.askToken) overlay.showAsk(false);
         overlay.update();
-        shots.push({ name, frame: run.frame, image, over: overlay.root.cloneNode(true) });
+        shots.push({ name, frame: run.frame, early: early(), image, over: overlay.root.cloneNode(true) });
         eyes.look(name, (id) => !added.includes(id), overlay.covers);
         overlay.hideAsk();
     });
@@ -104,7 +106,7 @@ window.runTest = async ({ test, frames, seed, all, quiet, tessvm, plays, names, 
     await Promise.all(shots.map(async (s, i) => {
         const figure = document.createElement('figure');
         const caption = document.createElement('figcaption');
-        caption.textContent = `${i + 1}. ${s.name}` + (s.name.includes('프레임') ? '' : ` (${s.frame}프레임)`);
+        caption.textContent = `${i + 1}. ${s.name}` + (s.name.includes('프레임') ? '' : ` (${s.frame}프레임${s.early})`);
         const box = document.createElement('div');
         box.className = 'shot';
         box.style.width = width + 'px';

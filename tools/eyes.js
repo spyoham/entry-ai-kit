@@ -30,7 +30,7 @@ const shown = (id) => id.replace(/_(track|plate)$/, '');
 
 // (vm.displayList goes from the back to the front)
 export class Eyes {
-    constructor(renderer, vm) { this.renderer = renderer; this.vm = vm; this.texts = new Map(); this.things = new Map(); this.across = new Map(); this.under = new Map(); this.over = new Map(); this.wide = new Map(); this.cut = new Map(); this.half = new Map(); this.pairs = new Map(); this.lids = new Map(); this.band = new Map(); this.high = new Map(); this.flat = []; this.flatOf = new Map(); }
+    constructor(renderer, vm) { this.renderer = renderer; this.vm = vm; this.texts = new Map(); this.things = new Map(); this.across = new Map(); this.under = new Map(); this.over = new Map(); this.wide = new Map(); this.cut = new Map(); this.half = new Map(); this.pairs = new Map(); this.close = new Map(); this.began = new Set(); this.lids = new Map(); this.small = new Map(); this.band = new Map(); this.high = new Map(); this.flat = []; this.flatOf = new Map(); }
 
     /** the stage as it is, the part r of it: pixels from the lower left */
     _read(r) {
@@ -115,14 +115,14 @@ export class Eyes {
         if (Math.abs(off) > Math.max(9, 0.26 * h) && high - low < (text.lineBreak ? 0.7 : 1.1) * h && low > middle - h && high < middle + h) { k.off++; Object.assign(k, { name, side: off > 0 ? '위' : '아래', h: Math.round(2 * h), y: Math.round(middle), at: Math.round((low + high) / 2), line: text.lineBreak }); }
     }
 
-    /** controls, displays and plates that lie half over each other */
-    _pairs(fixed, name) {
+    /** controls, displays and plates that lie half over each other. least: how much of the smaller one */
+    _pairs(fixed, name, into = this.pairs, least = 0) {
         for (const [i, a] of fixed.entries()) for (const b of fixed.slice(i + 1)) {
             const w = Math.min(a.box[2], b.box[2]) - Math.max(a.box[0], b.box[0]), h = Math.min(a.box[3], b.box[3]) - Math.max(a.box[1], b.box[1]);
             const area = (q) => (q[2] - q[0]) * (q[3] - q[1]), key = [a, b].map((q) => shown(q.id)).join(' ');
             // (one that lies on the other as a whole is meant so)
-            if (w < 3 || h < 3 || w * h > 0.85 * Math.min(area(a.box), area(b.box)) || this.pairs.has(key)) continue;
-            this.pairs.set(key, { ids: [a, b].map((q) => shown(q.id)), w: Math.round(w), h: Math.round(h), name });
+            if (w < 3 || h < 3 || w * h < least * Math.min(area(a.box), area(b.box)) || w * h > 0.85 * Math.min(area(a.box), area(b.box)) || into.has(key)) continue;
+            into.set(key, { ids: [a, b].map((q) => shown(q.id)), w: Math.round(w), h: Math.round(h), name });
         }
     }
 
@@ -173,6 +173,12 @@ export class Eyes {
                 if (over > 0.12 * (place[2] - place[0]) * (place[3] - place[1])) this.under.set(id + (c.of ?? ''), { id, name, of: c.of, ask: c.ask });
             }
         }
+        // what is to be clicked, and hardly can be
+        for (const e of vm.displayList) {
+            if (e.kind !== 'entity' || !e.visible || !e.picture || !e.target.hats?.objDown?.length || !mine(e.target.id)) continue;
+            const w = e.width * Math.abs(e.scaleX), h = e.height * Math.abs(e.scaleY), was = this.small.get(e.target.id);
+            if (w * h > 1 && Math.max(w, h) < 15 && !(was && was.w * was.h < w * h)) this.small.set(e.target.id, { w, h, name });
+        }
         const plated = new Set(vm.displayList.filter((o) => o.kind === 'entity' && o.type === 'textBox').map((o) => o.target.id + '_plate'));
         // buttons and plates of texts that go over the edge of the stage (texts: run.mjs looks at them all the time)
         for (const e of list) {
@@ -184,6 +190,12 @@ export class Eyes {
 
         const fixed = list.filter((o) => o.picture && !(o.rotation % 360) && o.alpha > 0.3).map((o) => ({ o, id: o.target.id, box: fixture(o, plated) })).filter((f) => f.box);
         this._pairs(fixed, name);
+        // things to press or to drag, in the first picture of a scene (cards that are clones may lie so)
+        if (!this.began.has(vm.sceneId)) {
+            this.began.add(vm.sceneId);
+            const inner = (o) => { const w = o.width * Math.abs(o.scaleX) * 0.42, h = o.height * Math.abs(o.scaleY) * 0.42; return [o.x - w, o.y - h, o.x + w, o.y + h]; };
+            this._pairs(list.filter((o) => o.picture && o.target.hats?.objDown?.length && o.alpha > 0.3 && !(o.rotation % 360) && !fixture(o, plated)).map((o) => ({ id: o.target.id, box: inner(o) })), name, this.close, 0.2);
+        }
         const letters = new Map();
         for (const e of list) {
             const { id } = e.target;
@@ -265,6 +277,7 @@ export class Eyes {
         if (lost.length) out.push(`오브젝트 ${lost.slice(0, 8).join(', ')}: 보이게 해 두었는데 어느 그림에도 보이지 않음 (objects 에서 배경보다 뒤에 있거나 배경과 같은 색)`);
         if (this.cut.size) out.push(`단추나 글의 판이 무대 밖으로 잘림: ${[...this.cut].slice(0, 6).map(([id, k]) => `${id} ${k.how}, 그림 "${k.name}"`).join(' · ')}`);
         if (this.pairs.size) out.push(`서로 겹침: ${[...this.pairs.values()].slice(0, 5).map((p) => `${p.ids.join(' 와 ')} (가로 ${p.w}, 세로 ${p.h}, 그림 "${p.name}")`).join(' · ')} — 자리를 떼거나 폭을 줄입니다. 나란한 단추와 밀대는 row([…], { y: -112 }) 가 고르게 놓고, hud 는 맨 위 y 102 까지 씁니다`);
+        if (this.close.size) out.push(`누를 것끼리 처음부터 겹쳐 있음: ${[...this.close.values()].slice(0, 5).map((p) => `${p.ids.join(' 와 ')} (가로 ${p.w}, 세로 ${p.h}, 그림 "${p.name}")`).join(' · ')} — 하나하나 보이고 잡히게 떼어 놓습니다`);
         for (const [id, k] of this.wide) out.push(`글상자 ${id}: 글이 그 판 ${k.plate} 보다 넓음 (글 ${k.w}, 판 ${k.p}, 그림 "${k.name}"): 판을 ${k.w + 24} 로 넓히거나 글을 줄입니다`);
         for (const [id, k] of [...this.band].slice(0, 3)) out.push(`글상자 ${id}: 글이 판 ${k.plate} 의 제목 띠에 걸침 (그림 "${k.name}"): 글을 ${Math.ceil(k.by + 5)} 만큼 아래로 옮기거나 여러 줄 상자의 height 를 그 두 배만큼 줄입니다`);
         for (const [id, k] of [...this.high].slice(0, 3)) out.push(`글상자 ${id}: 글이 그 판 ${k.plate} 보다 높음 (글 ${Math.round(k.h)}, 판의 안쪽 ${Math.round(k.p)}, 그림 "${k.name}"): 판의 height 를 ${Math.ceil((k.all + k.h - k.p + 8) / 2) * 2} 로 키우거나 fontSize 를 줄입니다`);
@@ -272,6 +285,7 @@ export class Eyes {
         for (const a of [...this.across.values()].slice(0, 3)) out.push(`글상자 ${a.text}: 글 뒤에 ${a.thing} 이(가) 걸쳐 있어 읽기 어려움 (그림 "${a.name}"): 자리를 떼거나, 글의 판(pic.panel)을 objects 에서 ${a.thing} 보다 앞에 둡니다`);
         for (const [id, k] of [...this.over].slice(0, 3)) out.push(`글의 판 ${id}: ${[...k.by].join(', ')} 이(가) 가장자리를 가리고 서 있음 (그림 "${k.name}"): 판과 글의 자리를 옮기거나 objects 에서 판을 더 앞에 둡니다`);
         for (const u of this.under.values()) out.push(u.of === null ? `글상자 ${u.id}: ask 를 하는 동안 아래쪽 입력 칸(y -72 … -112)에 가려짐 (그림 "${u.name}")` : `글상자 ${u.id}: ${u.of} 의 말풍선에 가려짐 (그림 "${u.name}")${u.ask ? ': 말풍선은 묻는 오브젝트 위에서 무대 가운데 쪽(가운데에 있으면 왼쪽)에 뜹니다. 묻는 글을 짧게 하거나 다른 오브젝트가 묻게 합니다' : ''}`);
+        if (this.small.size) out.push(`누를 것이 너무 작아 누르기 어려움: ${[...this.small].slice(0, 6).map(([id, k]) => `${id} (${Math.round(k.w)}×${Math.round(k.h)}, 그림 "${k.name}")`).join(' · ')} — 20 이상으로 그립니다`);
         const flat = this.flat.slice().sort((a, b) => a - b)[this.flat.length >> 1] ?? 0;
         const [whose] = [...this.flatOf].sort((a, b) => b[1] - a[1])[0] ?? [];
         if (flat > 0.55) out.push(`화면의 ${Math.round(flat * 100)}%가 한 가지 색이라 밋밋함${whose ? ` (${whose})` : ''}: 그 그림에 옅은 칸무늬나 결을 넣거나(opacity .06~.12), 배경이면 pic.scene('hills' …) 이나 pic.scene('pattern', { color })`);

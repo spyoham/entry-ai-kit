@@ -57,6 +57,8 @@ export class Run {
         this.passed = 0;                // frames before the last restart(), and the errors
         this.kept = [];
         this.failed = [];
+        this.crowds = new Map();        // the most clones of an object at once, where there are many
+        this.grown = new Map();         // pictures that stand there much larger than they were drawn: id -> { times, by, size }
         this.seen = new Map();          // what look() found: what -> where
         this.times = [];
         this.costs = [];                // what every frame would take in the real Entry, about, in ms
@@ -98,8 +100,8 @@ export class Run {
     /** looks for texts that do not fit: only where they can be measured (in a browser). name: the picture */
     look(name) {
         const box = (e) => {
-            // (several lines without line breaks: Entry takes them for one long line, and measures that)
-            const seen = !e.lineBreak && /\n/.test(e.text) ? this.bounds?.(e) : null, sx = Math.abs(e.scaleX), sy = Math.abs(e.scaleY);
+            // (where the letters are: the box of a text is 30 high however small they are, and as wide as one long line when there are several)
+            const seen = this.bounds?.(e), sx = Math.abs(e.scaleX), sy = Math.abs(e.scaleY);
             if (seen) return { e, left: e.x + seen[0] * sx, right: e.x + seen[2] * sx, top: e.y - seen[1] * sy, bottom: e.y - seen[3] * sy, w: (seen[2] - seen[0]) * sx, h: (seen[3] - seen[1]) * sy };
             const w = e.width * sx, h = e.height * sy; const left = e.x - (e.lineBreak || e.textAlign === 0 ? w / 2 : e.textAlign === 1 ? 0 : w); return { e, left, right: left + w, top: e.y + h / 2, bottom: e.y - h / 2, w, h }; };
         const note = (key, text) => { if (!this.seen.has(key)) this.seen.set(key, `${text} (그림 "${name}")`); };
@@ -134,6 +136,11 @@ export class Run {
     /** what the pen and the size of an object do that nobody means */
     get uneven() {
         const out = [];
+        // (many clones, each busy in every frame: a board that draws itself again and again)
+        const usual = this.costs.slice().sort((a, b) => a - b)[Math.floor(this.costs.length * 0.9)] ?? 0, total = this.costOf.reduce((s, c) => s + c.ms, 0);
+        if (usual > 350 / this.vm.fps) for (const [id, n] of this.crowds) { const share = this.costOf.filter((c) => c.name === `on('clone', '${id}')`).reduce((s, c) => s + c.ms, 0) / total; if (share > 0.25) out.push(`${id} 의 복제본 ${n}개가 저마다 매 프레임 일함 (한 프레임 ${usual.toFixed(1)} ms 의 ${Math.round(share * 100)}% 이상): 바뀔 때만 하게 하면 훨씬 가벼움 — help.mjs clones`); }
+        const large = [...this.grown].filter(([, k]) => k.frames.size >= 3).slice(0, 4);
+        if (large.length) out.push(`그림이 그린 크기보다 훨씬 커져서 흐리고 옆의 것을 덮음: ${large.map(([id, k]) => `${id} (그린 크기 ${Math.round(k.size)}, 지금 ${Math.round(k.size * k.by)}: ${k.by.toFixed(1)}배)`).join(' · ')}. setSize(n) 의 n 은 백분율(%)이 아니라 무대에서의 크기(너비와 높이의 평균)입니다: 그린 그대로가 setSize(${Math.round(large[0][1].size)}). 정말 크게 보일 것은 work.mjs 에서 크게 그립니다`);
         for (const [id, s] of this.vm.seams ?? []) if (s.n >= 6) out.push(`오브젝트 ${id}: 이어진 굵은 선(굵기 ${Math.round(s.width)})이 ${s.n}곳에서 끊겨 틈이 보임. penColor… 와 penSize 는 부를 때마다 선을 새로 시작함: 선을 시작할 때 한 번만 부르고(그 다음 penDown), 긋는 동안은 goto 만`);
         const [[id, d], ...more] = [...this.vm.drifted ?? []].sort((a, b) => Math.abs(Math.log(b[1].by)) - Math.abs(Math.log(a[1].by))).concat([[]]);
         if (d) out.push(`오브젝트 ${id}${more.length > 1 ? ` (그리고 ${more.length - 1}개 더)` : ''}: ${d.wide ? 'stretchW' : 'stretchH'} 로 늘였다가 그만큼 줄였는데 ${d.wide ? '너비' : '높이'}가 처음의 ${Math.round(d.by * 100)} % 가 됨 (지금 크기에 더하는 블록이라 되풀이할수록 어긋남): stretchTo(가로 %, 세로 %) 는 늘 원래 그림에서 셈하므로 어긋나지 않음`);
@@ -149,11 +156,24 @@ export class Run {
             this.costs.push(this._cost());
             for (const b of this.begun) if (b.ended === undefined && b.left === undefined && b.thread.done) b.ended = this.vm.frame;
             this.lively?.see(this);
+            if (this.tell?.drawn && this.vm.frame % 10 === 0) this._sizes(this.tell.drawn);
+            if (this.vm.frame % 30 === 0) for (const t of this.vm.targets) if (t.clones.length > (this.crowds.get(t.id) ?? 40)) this.crowds.set(t.id, t.clones.length);
             this.onFrame?.();
         }
         return this;
     }
     seconds(s) { return this.frames(Math.round(s * this.vm.fps)); }
+    /** drawn: { id: pixels for one unit of the stage } of the objects whose code sets their size */
+    _sizes(drawn) {
+        for (const e of this.vm.displayList) {
+            const d = e.kind === 'entity' && e.visible && drawn[e.target.id], by = d ? Math.min(Math.abs(e.scaleX), Math.abs(e.scaleY)) * d : 0;
+            if (by < 1.7) continue;
+            const { id } = e.target, k = this.grown.get(id) ?? { frames: new Set(), by: 0 };
+            k.frames.add(this.vm.frame);
+            if (by > k.by) Object.assign(k, { by, size: (e.width + e.height) / 2 / d });
+            this.grown.set(id, k);
+        }
+    }
     // (nobody lets go and presses again within one frame: pressed anew right after, a frame passes first)
     _again(what) { if (this.let.get(what) === this.frame) this.frames(1); }
     keyDown(k) { this._again(keyCode(k)); this._do(['keyDown', keyCode(k)]); return this; }
@@ -269,7 +289,8 @@ export class Run {
         this.places.set(name, i);
         return i;
     }
-    get(name) { if (this.vm.model.lists.some((v) => this.nameOf(v) === name)) return this.list(name); return this.vm.globalGet[this._global(name)](); }
+    /** (a text of digits is a number, as in the real Entry, where 5 and '5' cannot be told apart) */
+    get(name) { if (this.vm.model.lists.some((v) => this.nameOf(v) === name)) return this.list(name); const v = this.vm.globalGet[this._global(name)](); return typeof v === 'string' ? plain(v) : v; }
     /** a variable, or a whole list when the value is an array */
     set(name, value) { this.lively?.jump(name); this._do(Array.isArray(value) ? ['list', this._list(name), value.slice()] : ['set', this._global(name), value]); return this; }
     /** puts an object somewhere, or its n-th clone (as in t.object(id).clones, from 1). One that keeps its place in variables goes back there: t.set for those */
@@ -326,7 +347,7 @@ export class Run {
         const limit = 1000 / vm.fps;
         out.push(`실제 엔트리에서의 어림: 한 프레임에 보통 ${ms(usual)} ms, 가장 무거울 때 ${ms(sorted.at(-1) ?? 0)} ms (한도 ${ms(limit)} ms)` + (usual > limit ? ` → 초당 ${Math.max(1, Math.round(1000 / (usual * 1.1)))}프레임쯤으로 느립니다. ${this.forFaster ? '작품이 엔트리 가속기나 tessvm을 바라고 있으니, 소개 글에 그것이 있어야 한다고 적습니다 (그 빠르기는 node tools/preview.mjs 로 봅니다)' : 'AGENTS.md 의 "Speed" 대로 줄입니다'}` : usual > limit * 0.7 ? ' → 한도 안: 이 컴퓨터에서는 괜찮고 느린 컴퓨터에서는 조금 끊길 수 있음' : (sorted.at(-1) ?? 0) > limit ? ' → 괜찮음 (한도를 넘은 것은 잠깐)' : ''));
         const total = this.costOf.reduce((s, c) => s + c.ms, 0);
-        if (all || usual > limit * 0.7) out.push('  많이 쓰는 곳: ' + this.costOf.filter((c) => c.ms > total * 0.02).sort((a, b) => b.ms - a.ms).slice(0, all ? 20 : 6).map((c) => `${c.name} ${Math.round((c.ms / total) * 100)}%`).join(', '));
+        if (all || usual > limit * 0.35) out.push('  많이 쓰는 곳: ' + this.costOf.filter((c) => c.ms > total * 0.02).sort((a, b) => b.ms - a.ms).slice(0, all ? 20 : 6).map((c) => `${c.name} ${Math.round((c.ms / total) * 100)}%`).join(', '));
         const broken = all ? null : this.broken;
         return [...out, ...(broken ? [`시험이 처음 실패한 때의 값 (${broken.frame}프레임):`, ...broken.state] : this.state(tell))].join('\n');
     }

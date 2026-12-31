@@ -21,6 +21,18 @@ const TRY = {
         same(t.object('cell').clones[0].costume, 'circle2', '모양');
         same([t.object('cell').clones[9].x, t.object('cell').clones[9].y], [-75, -72], '열째 칸의 자리');
     } },
+    끌기: { objects: ["sprite('news', { x: -90, y: 60, pictures: [pic.circle(40, '#fff')] })", "sprite('cola', { y: 60, pictures: [pic.circle(40, '#f00')] })", "sprite('peel', { x: 90, y: 60, pictures: [pic.circle(40, '#ff0')] })", back()], test: (t, same) => {
+        t.frames(3).mouseDown(-95, 64).frames(2).mouse(20, 0).frames(4);
+        same([t.object('news').x, t.object('news').y, t.object('cola').y, t.get('placed')], [25, -4, 60, 0], '끄는 동안 잡은 데 그대로 따라옴');
+        t.mouse(600, 0).frames(4);
+        same(t.object('news').x, 230, '무대 밖으로 나가지 않음');
+        t.mouse(-130, -75).frames(4).mouseUp().frames(40);
+        same([t.object('news').visible, t.get('placed')], [false, 1], '알맞은 곳에 놓음');
+        t.drag(0, 60, -140, -80).frames(40);
+        same([t.object('cola').x, t.object('cola').y, t.object('cola').visible, t.get('placed')], [0, 60, true, 1], '틀린 곳에 놓으면 제자리로');
+        t.drag(90, 60, 140, -80).frames(40).drag(0, 60, 0, -80).frames(40);
+        same([t.get('placed'), t.object('cola').visible, t.object('peel').visible], [3, false, false], '셋 다');
+    } },
     이야기: { scenes: ['제목', '이야기', '끝'], people: { 민수: { hair: 'spiky' }, 할머니: { hair: 'bob' } }, objects: [dot('go'), back(", scene: '이야기'"), "textBox('result', { scene: '끝' })"], more: "on('start', 'go', function () { scene('이야기'); });", test: (t, same) => {
         t.next().choose(1).next().choose(1).frames(5);
         same([t.get('ending'), t.object('result').text.split('\n')[0]], ['따뜻한 밤', '따뜻한 밤'], '결말');

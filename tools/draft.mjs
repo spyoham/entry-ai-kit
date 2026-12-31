@@ -56,7 +56,7 @@ export function lacks({ work, dir, themed }) {
         for (const c of of('write')) visit(c.n.arguments, (n) => { if (n.type === 'Literal' && typeof n.value === 'string') says.push(n.value); if (n.type === 'TemplateElement') says.push(n.value.cooked); });
         if (long.length && !says.some((t) => t.length >= 9)) out.push(`설명 '${long[0].id}' 이(가) 늘 같은 글임: 바꾸거나 일이 일어날 때마다 지금 무엇이 왜 일어나는지 한 문장씩 write('…')`);
         const front = work.objects.flat(Infinity).some((o) => o?.id === 'title_back');
-        if (front && !of(...EFFECTS, 'costume', 'nextCostume', 'effect', 'addEffect', 'setSize', 'changeSize', 'stretchTo').length) out.push("무슨 일이 일어나도 모습이 그대로임: 단계마다 다른 그림으로 (pictures 여럿과 costume), 커지고 작아지고 빛나게 (setSize, effect), 일어난 곳에 burst(…) popup('…')");
+        if (front && !of(...EFFECTS, 'costume', 'nextCostume', 'effect', 'addEffect', 'setSize', 'changeSize', 'stretchTo').length) out.push("무슨 일이 일어나도 모습이 그대로임: 단계마다 다른 그림으로 (pictures 여럿과 costume), 커지고 작아지고 빛나게 (bop, effect), 일어난 곳에 burst(…) popup('…')");
         if ((front || long.length || work.objects.flat(Infinity).some((o) => o?.pictures?.[0]?.name === 'graph')) && !of('sound', 'soundWait').some((c) => !/^(click|select)$/.test(c.n.arguments[0]?.value ?? ''))) out.push("일어나는 일에 소리가 없음: 큰 변화에 sound('explosion') 'bell' 'splash' …, 눈에 띄게 burst(…) shake() popup(…)");
     }
     // a story: many lines, and nothing that changes with them
@@ -69,6 +69,31 @@ export function lacks({ work, dir, themed }) {
     }
     if (!themed) out.push("한 벌의 모습이 아님: work.mjs 첫 줄에 theme('…')");
     return out;
+}
+
+const KEY_WORDS = { left: ['←', /[←→↔⬅➡]|방향키|화살표|좌우|왼쪽|arrow/i], right: ['→', /[←→↔⬅➡]|방향키|화살표|좌우|오른쪽|arrow/i], up: ['↑', /[↑↓↕⬆⬇]|방향키|화살표|상하|위아래|위(쪽)? ?(:|키|버튼)|arrow/i], down: ['↓', /[↑↓↕⬆⬇]|방향키|화살표|상하|아래|arrow/i],
+    space: ['스페이스', /스페이스|space|띄어쓰기/i], enter: ['엔터', /엔터|enter/i], shift: ['시프트', /시프트|shift/i], ctrl: ['컨트롤', /컨트롤|ctrl|control/i], esc: ['Esc', /esc|이스케이프/i], tab: ['탭', /탭|tab/i], backspace: ['백스페이스', /백스페이스|backspace|지우기/i], mouse: ['클릭', /클릭|마우스|누르|눌러|누른|눌렀|드래그|끌|터치|click/i] };
+const keyWord = (k) => KEY_WORDS[k] ?? [k.toUpperCase(), /^\d$/.test(k) ? new RegExp(`(^|\\D)${k}(\\D|$)|숫자`) : /^[a-z]$/.test(k) ? new RegExp(`(^|[^A-Za-z])${k}([^A-Za-z]|$)|\\b[A-Z]{0,4}${k.toUpperCase()}[A-Z]{0,4}\\b`, 'i') : /./];
+/** the keys a work takes and never tells the player about */
+export function untold({ work, dir }) {
+    if (work.asIs) return [];
+    const says = [], groups = [];
+    const parse = (file, sourceType) => { const src = fs.readFileSync(path.join(dir, file), 'utf8'); return acorn.parse(src, { ecmaVersion: 2022, sourceType, locations: true }); };
+    const words = (n) => { if (n.type === 'Literal' && typeof n.value === 'string') says.push(n.value); if (n.type === 'TemplateElement') says.push(n.value.cooked ?? ''); };
+    try { visit(parse('work.mjs', 'module'), words); } catch { return []; }
+    for (const f of work.sources ?? ['main.js']) visit(parse(f, 'script'), (n) => {
+        const name = n.type === 'CallExpression' ? n.callee.name : '', first = n.arguments?.[0]?.value;
+        if (name === 'on' && typeof first === 'string' && first.startsWith('key:')) groups.push({ keys: [first.slice(4)], at: `${f}:${n.loc.start.line}` });
+        else if (name === 'key' && typeof first === 'string') groups.push({ keys: [first], at: `${f}:${n.loc.start.line}` });
+        // (key('space') || mouseDown(): either of them)
+        else if (n.type === 'LogicalExpression' && n.operator === '||') { const keys = []; (function each(x) { if (x.type === 'LogicalExpression') { each(x.left); each(x.right); } else if (x.type === 'CallExpression') { if (x.callee.name === 'key' && typeof x.arguments[0]?.value === 'string') keys.push(x.arguments[0].value); if (x.callee.name === 'mouseDown') keys.push('mouse'); } })(n); if (keys.length > 1) groups.push({ keys }); }
+        // (the names of keys in the code are no words for the player)
+        else if (!/^(on|key|sound|soundWait|costume|bgm|scene|broadcast|cloneSelf|cloneOf|x|y|touching)$/.test(name)) for (const x of [].concat(n.arguments ?? [], n.right ?? [], n.init ?? [], n.consequent ?? [], n.alternate ?? [], n.elements ?? [])) if (x) words(x), x.type === 'TemplateLiteral' && x.quasis.forEach(words);
+    });
+    const text = says.join('\n'), told = (k) => keyWord(k)[1].test(text), fine = new Set(groups.filter((g) => g.keys.some(told)).flatMap((g) => g.keys));
+    const missing = new Map();
+    for (const g of groups) if (g.at) for (const k of g.keys) if (!fine.has(k) && !missing.has(k)) missing.set(k, g.at);
+    return missing.size ? [`어느 키를 누르는지 작품 안에 적혀 있지 않음: ${[...missing].slice(0, 6).map(([k, at]) => `${keyWord(k)[0]} (${at})`).join(', ')} — title 의 help 나 노는 화면의 글에 '${keyWord([...missing.keys()][0])[0]}: …' 처럼`] : [];
 }
 
 /**

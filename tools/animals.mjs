@@ -97,5 +97,6 @@ export function animal(kind, { size = 70, view = 'full', pose = 'stand', face = 
         all = `<g transform="translate(0 ${hop})">${leg(-13, turns[1], true)}${leg(15, turns[3], true)}<g transform="translate(-25 -26)">${k.tail(c, b)}</g>${wool || `<path d="${body}" fill="${css(c)}" ${line(c)}/><clipPath id="t"><path d="${body}"/></clipPath><g clip-path="url(#t)">${E(-1, -9, 20, 8, b, 0.85)}<g transform="translate(-4 -22)">${k.body?.() ?? ''}</g></g><path d="${body}" fill="url(#top)" opacity=".5"/>`}${leg(-19, turns[0])}${leg(9, turns[2])}<g transform="translate(13 -47) scale(.92)">${head}</g></g>`;
     }
     const s = size / H, middle = k.legs === 2 ? 36 : 57;
-    return svgPicture(round(W * s), round(size), `<g transform="scale(${round(s * 1000) / 1000}) translate(${middle} ${H - 2})"><ellipse cy="0" rx="22" ry="2.600" fill="#000" opacity=".18"/>${all}</g>`.replace(/(\.\d)00(?=\D)/g, '$1'), { name });
+    // (a large one stands on the ground: placing.mjs)
+    return Object.assign(svgPicture(round(W * s), round(size), `<g transform="scale(${round(s * 1000) / 1000}) translate(${middle} ${H - 2})"><ellipse cy="0" rx="22" ry="2.600" fill="#000" opacity=".18"/>${all}</g>`.replace(/(\.\d)00(?=\D)/g, '$1'), { name }), size >= 80 && pose !== 'jump' ? { stands: true } : {});
 }

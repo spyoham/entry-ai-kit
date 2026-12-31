@@ -17,7 +17,7 @@ import { openBrowser, letGo } from './browser.mjs';
 import { serve } from './preview.mjs';
 import { wild } from './wild.mjs';
 import { livelyHints } from './lively.mjs';
-import { draftNote } from './draft.mjs';
+import { draftNote, untold } from './draft.mjs';
 import { SHAPES } from './blocks.mjs';
 import { withCounter } from './cost.mjs';
 import { keep, passes } from './history.mjs';
@@ -60,9 +60,12 @@ function unused(built, r, w) {
 function untried(built, r, w) {
     if (built.work.asIs) return [];
     const { forks, names } = withCounter(built.project), ran = new Set([...r.entered, ...w.entered]), begun = new Set([...r.ran, ...w.ran]), places = new Map();
-    for (const f of forks) {
+    // (code written once for several objects, for (const [id, n] of …) on(…): it is enough that one of them passed through it)
+    const nth = new Map(), same = forks.map((f) => { const lines = `${built.lineOf(f.at)} ${built.lineOf(f.block)}`, at = `${f.owner} ${lines}`, n = nth.get(at) ?? 0; nth.set(at, n + 1); return `${lines} ${n}`; });
+    const passed = new Set(same.filter((_, i) => ran.has(forks[i].block)));
+    for (const [i, f] of forks.entries()) {
         // (of ifs in each other the outer one is told)
-        if (!built.ifs.has(f.at) || ran.has(f.block) || !begun.has(names[f.owner]) || (f.up >= 0 && !ran.has(forks[f.up].block))) continue;
+        if (!built.ifs.has(f.at) || passed.has(same[i]) || !begun.has(names[f.owner]) || (f.up >= 0 && !ran.has(forks[f.up].block))) continue;
         const [place, text] = (built.lineOf(f.block) ?? '').split(/ {2}(.*)/);
         if (/^(main|[\w-]+)\.js:/.test(place) && /\b(if|else|switch|case|default)\b/.test(built.lineOf(f.at) ?? '')) places.set(place, text);
     }
@@ -77,7 +80,7 @@ export async function loadEnt(file) {
 }
 
 /** Runs the test in the browser and saves the sheet. -> what runTest in sheet.html gives, or { why } */
-async function withPictures(built, testFile, { frames, seed, all, quiet, plays, added }) {
+async function withPictures(built, testFile, o) {
     const { browser, why } = await openBrowser();
     if (!browser) return { why };
     const { server, base } = await serve(0, { '/work.ent': built.file, ...(testFile ? { '/test.mjs': testFile } : {}) });
@@ -88,7 +91,7 @@ async function withPictures(built, testFile, { frames, seed, all, quiet, plays, 
         page.on('pageerror', (e) => problems.push(e.message));
         await page.goto(base + '/sheet.html');
         await page.waitForFunction(() => window.runTest, null, { timeout: 15000 });
-        const r = await page.evaluate((o) => window.runTest(o), { test: !!testFile, frames, seed, all, quiet, plays, added, names: built.names, watch: built.watch, tessvm: !!built.work.options?.tessvm });
+        const r = await page.evaluate((o) => window.runTest(o), { ...o, test: !!testFile, names: built.names, watch: built.watch, tessvm: !!built.work.options?.tessvm });
         if (r.shots) {
             r.picture = path.join(ROOT, 'out', built.id + '.png');
             await page.locator('#sheet').screenshot({ path: r.picture });
@@ -96,6 +99,9 @@ async function withPictures(built, testFile, { frames, seed, all, quiet, plays, 
         return r;
     } catch (e) { return { why: e.message.split('\n')[0] }; } finally { await letGo(browser); server.close(); }
 }
+
+/** t.get('CODE') === '741' in a test: never true, as Entry cannot tell '741' from 741 */
+export const digits = (file) => fs.readFileSync(file, 'utf8').split('\n').flatMap((l, i) => { const m = /t\.get\([^()]*\)\s*[!=]==\s*(['"`])(-?\d+(?:\.\d+)?)\1/.exec(l); return m ? [`${path.basename(file)}:${i + 1} ${m[0]} — 숫자로만 된 글은 숫자로 돌아옵니다: ${m[0].slice(0, m[0].lastIndexOf(m[1] + m[2]))}${m[2]}`] : []; });
 
 /** a sign for everything a check depends on: the files of the work, the kit, the options */
 function signOf(dir, args) {
@@ -127,7 +133,7 @@ if (process.argv[1] && import.meta.url === url.pathToFileURL(path.resolve(proces
     const file = path.resolve(opt('test', path.join(built.dir, 'test.mjs')));
     const testFile = fs.existsSync(file) ? file : null;
     if (!testFile && args.includes('--test')) { console.error(`--test 의 파일이 없습니다: ${file}`); process.exit(1); }
-    const o = { frames: Number(opt('frames', 180)), seed: Number(opt('seed', 1)), all: args.includes('--all'), quiet: built.quiet, added: built.added };
+    const o = { frames: Number(opt('frames', 180)), seed: Number(opt('seed', 1)), all: args.includes('--all'), quiet: built.quiet, added: built.added, drawn: built.drawn };
     o.plays = await plays(built, testFile, o) ?? undefined;
     let r = args.includes('--fast') ? { why: '' } : await withPictures(built, testFile, o);
     if (r.why !== undefined) {
@@ -154,9 +160,10 @@ if (process.argv[1] && import.meta.url === url.pathToFileURL(path.resolve(proces
     tell('작품 오류 (엔트리에서는 작품이 멈춥니다):', r.errors);
     tell('시험이 중단됨:', r.testError ? [r.testError.replaceAll(/http:\/\/127\.0\.0\.1:\d+\//g, '')] : []);
     tell('시험 실패:', r.failed);
+    if (r.failed.length) for (const t of digits(testFile)) console.log('  ' + t);
     tell("없는 소리를 냄 (엔트리에서는 아무 소리도 안 납니다): 이름을 고치거나 work.mjs 에서 그 오브젝트에 sounds: notes('C4', 'B5') 처럼 줍니다", r.missing);
     if (w && r.missing.length) w.problems = w.problems.filter((p) => !p.startsWith('없는 소리'));
-    if (w) { if (w.problems.length) tell('마구 눌러 보다가 멈춤 (사람이 해도 이렇게 될 수 있습니다):', w.problems); else console.log(`마구 눌러 보기: ${w.seconds}초씩 ${w.plays}번, 멈추지 않음`); r.hints.push(...w.hints.filter((h) => !r.hints.includes(h)), ...unused(built, r, w), ...untried(built, r, w), ...silent(built)); }
+    if (w) { if (w.problems.length) tell('마구 눌러 보다가 멈춤 (사람이 해도 이렇게 될 수 있습니다):', w.problems); else console.log(`마구 눌러 보기: ${w.seconds}초씩 ${w.plays}번, 멈추지 않음`); r.hints.push(...w.hints.filter((h) => !r.hints.includes(h)), ...unused(built, r, w), ...untried(built, r, w), ...silent(built), ...untold(built)); }
     // (a list written as in other languages, with a place 0 that is not used)
     if (r.failed.length || r.testError) for (const v of built.project.variables) if (v.variableType === 'list' && v.array.length > 2 && ['0', ''].includes(String(v.array[0].data)) && v.array.slice(1).every((x) => !['0', ''].includes(String(x.data))) && !built.quiet.includes(built.names[v.id] ?? v.name)) { const n = built.names[v.id] ?? v.name; r.hints.unshift(`리스트 ${n}: 첫 항목이 ${JSON.stringify(v.array[0].data)} 입니다. 리스트는 1번부터라 ${n}[1] 이 그것입니다: 0번 칸으로 넣은 것이면 지웁니다`); }
     if (built.watch) r.hints.push(...livelyHints(built.watch, [r.lively, ...(w?.lively ?? [])]));

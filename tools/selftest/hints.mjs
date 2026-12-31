@@ -6,17 +6,18 @@ import url from 'node:url';
 import { spawn } from 'node:child_process';
 import { ROOT } from '../credit.mjs';
 import { buildWork } from '../build.mjs';
-import { lacks, draftNote, stillDraft } from '../draft.mjs';
+import { lacks, draftNote, stillDraft, untold } from '../draft.mjs';
 import { keep, passes } from '../history.mjs';
-import { Run, loadEnt } from '../check.mjs';
+import { Run, loadEnt, digits } from '../check.mjs';
 
 const WANT = [[/under: .*보이지 않음/, '가려진 글'], [/pale: .*읽기 어려움/, '배경에 묻힌 글'], [/오브젝트 back, lost: /, '배경 뒤의 오브젝트'], [/한 가지 색이라 밋밋함 \(mover\)/, '밋밋한 화면'],
     [/upper: 높이 \d+ 인 판 upper_plate 의 위쪽에만/, '판 위쪽에 몰린 글 (여러 줄 상자)'], [/high: 높이 \d+ 인 판 tall 의 위쪽에만/, '판 위쪽에 몰린 글'],
     [/banded: 글이 판 board 의 제목 띠에 걸침/, '판의 제목 띠에 걸친 글'], [/highest: 글이 그 판 highest_plate 보다 높음/, '판보다 높은 글'],
     [/line: 글 뒤에 ball /, '글 뒤에 걸친 것'], [/판 sign: giant /, '판을 가린 것'], [/score: asker 의 말풍선에 가려짐/, '말풍선에 가려진 글'], [/foot: ask 를 하는 동안/, '입력 칸에 가려진 글'],
     [/letter: asker 의 말풍선에 가려짐/, '말풍선에 가려진 복제본의 글'], [/wider: 글이 그 판 wider_plate 보다 넓음 \(글 \d+, 판 90/, '판보다 넓은 글'], [/글상자 covered: 글자가 앞에 있는 lidded 에 가려짐/, '단추에 가려진 글자'], [/서로 겹침: beside 와 lidded \(가로 \d+, 세로 \d+/, '겹친 단추'], [/단추나 글의 판이 무대 밖으로 잘림: .*cutoff 왼쪽으로 \d+만큼 \(x 를 -18\d 이상으로\), 그림/, '무대 밖으로 잘린 단추'], [/무대 밖으로 잘림: .*edge 아래로 \d+만큼 \(y 를 -11\d 이상으로\), 그림/, '무대 밖으로 잘린 판'],
+    [/글상자 twice[12]와 twice[12]의 글이 겹침/, '겹친 글'], [/누를 것끼리 처음부터 겹쳐 있음: (cup 와 hat|hat 와 cup) \(가로 1\d, 세로 3\d, 그림 "둘째"\) —/, '처음부터 겹쳐 있는 누를 것'],
     [/글상자 beyond: 글이 무대 밖으로 나감, 오른쪽으로 \d+만큼 \(x 를 1\d\d 이하로\)/, '무대 밖으로 나간 글과 옮길 자리']];
-const ALWAYS = [[/오브젝트 brush: 이어진 굵은 선\(굵기 9\)이 \d+곳에서 끊겨/, '끊긴 굵은 선'], [/오브젝트 leaf: stretchH 로 늘였다가 .* 높이가 처음의 \d+ %/, '되풀이할수록 어긋나는 늘이기'],
+const ALWAYS = [[/훨씬 커져서 흐리고 옆의 것을 덮음: swollen \(그린 크기 12, 지금 24: 2\.0배\)/, '그린 것보다 훨씬 커진 그림'], [/오브젝트 brush: 이어진 굵은 선\(굵기 9\)이 \d+곳에서 끊겨/, '끊긴 굵은 선'], [/오브젝트 leaf: stretchH 로 늘였다가 .* 높이가 처음의 \d+ %/, '되풀이할수록 어긋나는 늘이기'],
     [/배경 'back' 이\(가\) .* 맨 뒤로 옮겨/, '모두를 가리는 배경'], [/끝의 nextFrame\(\) 은 빼고/, '두 프레임에 한 바퀴'], [/한 번도 돌지 않은 코드: on\('msg:마지막 판', 'good'\)/, '돌지 않는 코드'], [/한 번도 지나가지 않은 곳[^\n]*\n {4}main\.js:\d+ {2}nine = Math\.min\(nine, 5\);\n(?! {4}main)/, '아무도 지나가지 않은 if (바깥 것 하나만)'], [/판 'cover' 이\(가\) 'found' 을\(를\) 늘 가리게 되어/, '글을 가리는 판']];
 
 const check = (...more) => new Promise((done) => {
@@ -49,7 +50,7 @@ async function checkDraft() {
 async function small(objects, code, then) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'entry-ai-kit-'));
     try {
-        fs.writeFileSync(path.join(dir, 'work.mjs'), `import { sprite, slider, button, textBox, pic } from ${JSON.stringify(url.pathToFileURL(path.join(ROOT, 'tools/kit.mjs')).href)};\nexport default { name: 'x', objects: [${objects}] };\n`);
+        fs.writeFileSync(path.join(dir, 'work.mjs'), `import { sprite, slider, button, textBox, pic, ambient, graph, hud } from ${JSON.stringify(url.pathToFileURL(path.join(ROOT, 'tools/kit.mjs')).href)};\nexport default { name: 'x', objects: [${objects}] };\n`);
         fs.writeFileSync(path.join(dir, 'main.js'), code);
         return await then(await buildWork(dir, { out: path.join(dir, 'x.ent') }));
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
@@ -92,11 +93,61 @@ async function checkTold() {
     return ['밋밋한 놀이·수업·이야기, 해 볼 것이 적은 작품, 둘로 보이는 해, 너무 일찍 묻는 코드, 멈춘 줄을 바로 알림', bad.join('\n     ')];
 }
 
+/** where things stand, texts in the middle of their plate, pictures that are blown up, keys nobody is told of, the stopwatch, scripts as functions */
+async function checkPlaces() {
+    const bad = [], is = (got, want, what) => { if (JSON.stringify(got) !== JSON.stringify(want)) bad.push(`${what}: ${JSON.stringify(got)} (바란 것 ${JSON.stringify(want)})`); };
+    const STILL = "on('objectClick', 'box', function () { bop(); });\n", room = (more, y, x = 60) => `sprite('box', { x: ${x}, y: ${y}, pictures: [pic.thing('box', { size: 40 })] }), sprite('clock', { x: -150, y: 40, pictures: [pic.thing('clock', { size: 50 })] }), sprite('back', { pictures: [pic.scene('room'${more})] })`;
+    const about = (b) => b.warnings.map((w) => w.match(/공중에 떠 있음: box \(아래 끝 y -?\d+\)|액자 에 'clock'/)?.[0]).filter(Boolean);
+    await small(room('', 0), STILL, (b) => is(about(b), ['공중에 떠 있음: box (아래 끝 y -20)', "액자 에 'clock'"], '뜬 상자와 액자에 걸친 시계'));
+    await small(room(', { bare: true }', -62), STILL, (b) => is(about(b), [], '바닥에 선 상자, 빈 벽'));
+    await small(room(', { bare: true }', 0), "on('start', 'box', function () { goto(0, -60); });\n", (b) => is(about(b), [], '코드가 옮기는 상자'));
+    const box = (more) => `textBox('t', { text: '한 줄', y: 20, lineBreak: true, width: 150, height: 80, fontSize: 15, plate: true })${more}`;
+    await small(box(''), "on('key:a', 't', function () { sound('coin'); });\n", (b) => is(b.project.objects[0].entity.y, -7.5, '바뀌지 않는 한 줄은 처음부터 판의 가운데'));
+    await small(box(''), "on('key:a', 't', function () { write('이 글은 한 줄에 다 들어가지 않는 꽤 긴 글입니다'); });\non('key:b', 't', function () { write(3 + 4); });\n", async (b) => {
+        const run = new Run(await loadEnt(b.file), { names: b.names }), y = () => run.object('t').y, seen = [run.frames(3) && y()];
+        seen.push(run.press('a', 3) && y(), run.press('b', 3) && y());
+        is(seen, [-7.5, 9.5, -7.5], '한 줄, 세 줄, 다시 한 줄: 늘 판의 가운데');
+    });
+    for (const [n, want] of [[100, ['a (그린 크기 20, 지금 100: 5.0배)']], [20, []]]) await small("sprite('a', { pictures: [pic.svg(20, 20, '<rect width=\"20\" height=\"20\" fill=\"#f00\"/>')] })", `on('start', 'a', function () { setSize(${n}); });\n`, async (b) => {
+        const run = new Run(await loadEnt(b.file), { names: b.names, start: false });
+        run.tell = { drawn: b.drawn };
+        run.begin();
+        run.frames(60);
+        is(run.hints.map((h) => h.match(/그린 크기보다 훨씬 커져서 .*?: (.*?\))/)?.[1]).filter(Boolean), want, `setSize(${n})`);
+    });
+    const A = "sprite('a', { pictures: [pic.circle(40, '#f00')] })", KEYS = "let n = 0;\non('start', 'a', function () { for (;;) { if (key('space') || mouseDown()) { n += 1; } if (key('q')) { n = 0; } } });\n";
+    await small(A, KEYS, (b) => is(untold(b).map((t) => t.match(/: (.*?) —/)?.[1]), ['스페이스 (main.js:2), Q (main.js:2)'], '적혀 있지 않은 키'));
+    await small(A + ", textBox('how', { text: '클릭: 하나 더, Q 키: 처음부터' })", KEYS, (b) => is(untold(b), [], '적혀 있는 키'));
+    await small(A, "let n = 0;\non('start', 'a', function () { timerReset(); waitSec(1); n = timer(); });\n", async (b) => { const run = new Run(await loadEnt(b.file), { names: b.names }).frames(90); is(Math.round(run.get('n')), 1, 'timerReset() 만 불러도 초시계가 감'); });
+    await small(A, "let n = 0;\non('start', 'a', function () { waitSec(1); n = timer(); });\n", (b) => is(b.warnings.filter((w) => /timer\(\) 는 timerStart\(\)/.test(w)).length, 1, '시작하지 않은 초시계'));
+    await small("ambient('bubbles', { id: 'air' }), sprite('back', { pictures: [pic.scene('sea')] })", "let n = 0;\n", async (b) => { const run = new Run(await loadEnt(b.file), { names: b.names }); let top = -200; for (let i = 0; i < 40; i++) top = Math.max(top, ...run.frames(20).object('air').clones.map((c) => c.y)); is(top < -40 && top > -60, true, `물방울은 물속에만 (${top})`); });
+    await small("textBox('how', { text: '끝에서 끝까지 닿는 안내 글 · 방향키: 움직이기 · 스페이스: 뛰기', fontSize: 17, plate: true })", "let n = 0;\n", (b) => { const [t, p] = b.project.objects; is(p.sprite.pictures[0].dimension.width / 2 < 462 && t.entity.fontSize >= 13.6 && t.entity.fontSize < 17, true, `판의 여백 (판 ${p.sprite.pictures[0].dimension.width / 2}, 글 ${t.entity.fontSize})`); });
+    // (the parts of the kit bring no warnings of their own, and their labels live in their functions)
+    await small("slider('fast', { value: 'n', min: 0, max: 9, label: '빠르기' }), graph('many', { lines: [{ value: 'n', name: '수' }], title: '수', max: 120, width: 125, height: 88 }), hud([{ label: '수', value: 'n' }]), " + A, "let n = 1;\non('objectClick', 'a', function () { n += 1; choose('하나', '둘'); talk('', '그래'); });\non('msg:x', 'a', function () { let was = ''; for (;;) { if (was != n) { was = n; } } });\non('key:q', 'a', function () { broadcast('x'); });\n", async (b) => {
+        const run = new Run(await loadEnt(b.file), { names: b.names }).frames(10), said = () => ['fast_label', 'many_high', 'many_half', 'many_low'].map((k) => run.object(k).text), one = said();
+        run.set('n', 0).frames(10);
+        is([b.warnings, one, said()[0]], [[], ['빠르기 1', '120', '60', '0'], '빠르기 0'], '키트의 부품이 낸 알림, 눈금의 글');
+    });
+    // (one thing that views turn, in each of two scenes; a list read with + 1)
+    await small(A + ", sprite('c', { pictures: [pic.circle(9, '#00f')] })", "const L = ['', '하나', '둘'];\nlet k = 0;\non('start', 'a', function () { for (;;) { drag(); k += DRAG_X; } });\non('objectClick', 'c', function () { dragMe(); say(L[k + 1]); });\n", (b) => is(b.warnings, [], '한 곳에서만 부르는 drag, 일부러 비운 첫 자리'));
+    // (Entry cannot tell '741' from 741: a test gets the number, and is told when it asks for the text)
+    await small(A, "let CODE = '';\non('start', 'a', function () { CODE = CODE + '7'; CODE = CODE + '41'; });\n", async (b) => {
+        const run = new Run(await loadEnt(b.file), { names: b.names }).frames(3), file = path.join(b.dir, 'test.mjs');
+        fs.writeFileSync(file, "export default function (t) {\n    t.expect(t.get('CODE') === '741', '비밀번호');\n}\n");
+        is([run.get('CODE'), digits(file).map((d) => d.split(' — ')[0])], [741, ["test.mjs:2 t.get('CODE') === '741'"]], '숫자로만 된 글');
+    });
+    const board = (more) => `let N = 0;\non('start', 'a', function () { for (let i = 1; i <= 200; i++) { cloneSelf(i); } });\non('clone', 'a', function (i) { goto(mod(i, 20) * 20 - 190, idiv(i, 20) * 20 - 100); ${more} });\n`;
+    for (const [code, want] of [["for (;;) { if (mod(i * 3 + N, 7) > 5 || N > 900) { costume(1); } else { setY(idiv(i, 20) * 20 - 100); } }", ["a 의 복제본 200개"]], ['waitUntil(N > 100);', []]]) await small(A, board(code), async (b) => is(new Run(await loadEnt(b.file), { names: b.names }).frames(90).hints.map((h) => h.match(/^a 의 복제본 \d+개/)?.[0]).filter(Boolean), want, '저마다 매 프레임 일하는 복제본'));
+    // (the scripts of a work stay as they are written, unless it wants them as functions)
+    for (const [more, want] of [['', [0, 30]], ['], options: { inner: 0 }, uses: [', [1, 30]]]) await small(A + more, "let n = 0;\non('start', 'a', function () { let k = 0; for (let i = 1; i <= 30; i++) { k += 1; n = k; nextFrame(); } });\n", async (b) => { const run = new Run(await loadEnt(b.file), { names: b.names }).frames(40); is([b.stats.functions, run.get('n')], want, '함수로 만든 스크립트' + (more && ' (inner: 0)')); });
+    return ['공중에 뜬 물건과 벽에 겹친 물건, 판의 가운데에 오는 글, 너무 커진 그림, 적혀 있지 않은 키, 초시계, 물속의 물방울, 숫자로만 된 글, 바쁜 복제본, 함수로 만든 스크립트', bad.join('\n     ')];
+}
+
 export async function checkHints() {
     const text = await check('--again'), again = await check();
     const blind = text.includes('그림 없이 확인합니다');
     const missed = [...(blind ? [] : WANT), ...ALWAYS].filter(([r]) => !r.test(text)).map(([, what]) => what);
-    const extra = /(good|fine|found|titled): |판 (plate|cover|named)\b/.test(text) ? ['잘 보이는 글을 탓함'] : [];
+    const extra = /(good|fine|found|titled): |판 (plate|cover|named)\b|near[12]/.test(text) ? ['잘 보이는 글을 탓함'] : [];
     return [[`"볼 것"이 흠을 모두 짚음${blind ? ' (브라우저가 없어 그림은 빼고)' : ''}`, missed.length || extra.length || !text.includes('결과: 통과') ? [...missed.map((m) => m + ' 을 놓침'), ...extra].join(', ') + '\n' + text : ''],
-        ['바뀐 것이 없으면 다시 확인하지 않음', /방금 확인한 그대로/.test(again) && again.includes('결과: 통과') ? '' : again], await checkDraft(), await checkTold()];
+        ['바뀐 것이 없으면 다시 확인하지 않음', /방금 확인한 그대로/.test(again) && again.includes('결과: 통과') ? '' : again], await checkDraft(), await checkTold(), await checkPlaces()];
 }

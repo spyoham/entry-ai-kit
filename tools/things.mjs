@@ -1,5 +1,6 @@
 // Things that are drawn and ready: pic.thing('apple'), pic.thing('slime', { step: 2 }). All in the style of the kit: one outline in a dark
 // shade of the fill, light from above on the left. SVG texts (tools/svg.mjs draws them). Part of the Entry AI kit. Made by spyoham.
+import { STAND } from './placing.mjs';
 import { svgPicture, css } from './svg.mjs';
 import { dark, light } from './art.mjs';
 
@@ -148,5 +149,5 @@ export const MOVING = THING_NAMES.filter((n) => THINGS[n][1].length > 1);
 export function thing(kind, { size = 48, color = null, step = 1, name = step > 1 ? kind + step : kind } = {}) {
     if (!Object.hasOwn(THINGS, kind)) throw new Error(`pic.thing('${kind}') 는 없습니다. 있는 것: ${THING_NAMES.join(' ')} (동물의 얼굴과 몸은 pic.animal, 사람은 pic.person, 없는 것은 pic.svg 로 그립니다)`);
     const [own, draw, w = 64, h = 64] = THINGS[kind], k = size / Math.max(w, h);
-    return svgPicture(Math.round(w * k * 10) / 10, Math.round(h * k * 10) / 10, `<g transform="scale(${(k * 1000 | 0) / 1000})">${draw(color ?? own, step).replace(/(\.\d)00(?=\D)/g, '$1')}</g>`, { name });
+    return Object.assign(svgPicture(Math.round(w * k * 10) / 10, Math.round(h * k * 10) / 10, `<g transform="scale(${(k * 1000 | 0) / 1000})">${draw(color ?? own, step).replace(/(\.\d)00(?=\D)/g, '$1')}</g>`, { name }), STAND.has(kind) ? { stands: true } : {});
 }

@@ -254,7 +254,7 @@ class RealRun {
         if (!v) throw new Error(`${kind === 'lists_' ? '리스트' : '전역 변수'} ${name} 이 없습니다`);
         return v;
     }
-    get(name) { if (E.variableContainer.lists_.some((x) => this.nameOf(x) === name)) return this.list(name); const v = this._var(name, 'variables_').getValue(); return typeof v === 'string' && v !== '' && !Number.isNaN(Number(v)) ? Number(v) : v; }
+    get(name) { if (E.variableContainer.lists_.some((x) => this.nameOf(x) === name)) return this.list(name); const v = this._var(name, 'variables_').getValue(); return typeof v === 'string' ? plain(v) : v; }
     set(name, value) { return this._act('set', name, value); }
     put(id, x, y, n = 0) { return this._act('put', id, x, y, n); }
     list(name) { return this._var(name, 'lists_').getArray().map((x) => plain(x.data)); }
@@ -270,7 +270,14 @@ class RealRun {
         if (!o) throw new Error(`오브젝트 ${id} 가 없습니다`);
         return { ...this._entity(o.entity, id), clones: o.clonedEntities.map((c) => this._entity(c, id)) };
     }
-    shot(name = `${this.frame}프레임`) { if (this.shots.length < 9) this.shots.push({ name: '엔트리: ' + name, image: picture() }); return this; }
+    shot(name = `${this.frame}프레임`) { if (this.shots.length < 9) this.shots.push({ name: '엔트리: ' + name + this._early(), image: picture() }); return this; }
+    /** the golden stars of ending(…) come one after the other: a picture may be too early for all of them */
+    _early() {
+        const gold = E.container.getAllObjects().filter((o) => /^end\d+_star$/.test(o.id) && o.scene === E.scene.selectedScene).flatMap((o) => o.clonedEntities.filter((c) => c.getVisible()).map((c) => c.picture.id !== o.pictures[0].id));
+        if (!gold.length) return '';
+        const want = Math.min(3, Number(this.get('END_STARS')) || 0);
+        return gold.filter(Boolean).length < want ? ` (별 ${want}개가 뜨는 중)` : '';
+    }
     expect(cond, message) { if (!cond) this.failed.push(message ?? '기대와 다름'); return this; }
     log(...a) { this.logs.push(a.join(' ')); return this; }
     server(o) { return this._act('server', o); }
