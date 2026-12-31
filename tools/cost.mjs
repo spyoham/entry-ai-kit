@@ -48,7 +48,7 @@ export function withCounter(project) {
             const params = (b.params ?? []).reduce((s, x) => s + value(x), 0);
             const loop = /^repeat_/.test(b.type);
             cost += (/^func_/.test(b.type) ? CALL : STATEMENT[b.type] ?? DEFAULT_STATEMENT) + params;
-            return b.statements?.length ? { ...b, statements: b.statements.map((s) => inner(s, loop ? 1.2 + (b.type === 'repeat_while_true' ? params : 0) : 0)) } : b;
+            return b.statements?.length ? { ...b, statements: b.statements.map((s) => inner(s, loop ? 1.2 + params : 0)) } : b;
         });
         return [{ id: 'c', x: 0, y: 0, type: 'change_variable', params: [id, { id: 'n', x: 0, y: 0, type: 'number', params: [String(Math.round(cost * 10))], statements: [] }, null], statements: [] }, ...out];
     }

@@ -4,6 +4,7 @@
 import { acorn } from './need.mjs';
 import { expandPagedSource, rewritePaged } from './paged.mjs';
 import { lower, cloneValues, visit, bodyOf, writeOut, isNext } from './lower.mjs';
+import { countLoops } from './counted.mjs';
 import { openNames } from './names.mjs';
 import { BUILTINS, WAITS, TEXTS, keyCode, hintFor } from './builtins.mjs';
 import { BLOCKS, WORDS, SPOTS, SHAPES } from './blocks.mjs';
@@ -32,8 +33,9 @@ export const MATH_PARTS = { pow: 'pow', atan2: 'atan2d', hypot: 'hypot', sign: '
 //   tessvm        true: shape the blocks for the tessvm runner (numbers made by `- 0`, x + 3 as x - (-3))
 //   asIs          true for a work that came from elsewhere (tools/import.mjs): what Entry can do and a new work should not is only told,
 //                 and x += 1 is Entry's own block for it (change_variable) where a new work gets x = x + 1
+//   loose         names of variables that others change too (the person with a slider, other players)
 //   fastPlus, constPool, skipZeroInit, funcWeights: see docs/06-최적화.md
-export function compileProgram(sources, { consts: extConsts = {}, funcWeights = {}, tessvm = false, fastPlus = false, constPool = false, plainNumbers = !tessvm, skipZeroInit = false, objects = null, scenes = {}, info = {}, tables = {}, names = {}, nameArgs = {}, comments = true, nameOf = (id) => id, speed = 60, blankLists = [], data = {}, asIs = false } = {}) {
+export function compileProgram(sources, { consts: extConsts = {}, funcWeights = {}, tessvm = false, fastPlus = false, constPool = false, plainNumbers = !tessvm, skipZeroInit = false, objects = null, scenes = {}, info = {}, tables = {}, names = {}, nameArgs = {}, comments = true, nameOf = (id) => id, speed = 60, blankLists = [], data = {}, loose = [], asIs = false } = {}) {
     const errors = [];
     const warnings = [];
     const lineOf = (node) => node?.loc?.start?.line ?? 0;
@@ -157,6 +159,8 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
         });
     });
     lower(ast, { fail: (node, message) => note(lineOf(node), message), lists: new Set(lists.keys()), consts: new Set(Object.keys(consts)) });
+    // (a work that was brought in keeps the loops it has)
+    if (!asIs && !errors.length) countLoops(ast, { consts, lists: new Set(lists.keys()), data, loose, skip: (fn) => fn.body.body[0]?.type === 'ExpressionStatement' && fn.body.body[0].expression.value === NATIVE });
     for (const st of ast.body) guard(st, () => {
         if (st.type === 'VariableDeclaration') return;
         if (st.type === 'FunctionDeclaration') {
@@ -909,7 +913,7 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
         if (e.type === 'AssignmentExpression' && e.operator === '=' && e.left.type === 'Identifier' && lists.has(e.left.name) && e.right.type === 'ArrayExpression' && e.right.elements.length === 0) {
             const lid = lists.get(e.left.name).id;
             const len = () => B('length_of_list', [null, lid, null]);
-            return [B('repeat_while_true', [B('boolean_basic_operator', [len(), 'GREATER', num(0)]), 'while', null], [[B('remove_value_from_list', [len(), lid, null]), trick()]])];
+            return [asIs ? B('repeat_while_true', [B('boolean_basic_operator', [len(), 'GREATER', num(0)]), 'while', null], [[B('remove_value_from_list', [len(), lid, null]), trick()]]) : B('repeat_basic', [len(), null], [[B('remove_value_from_list', [len(), lid, null]), trick()]])];
         }
         if (e.type === 'SequenceExpression') return e.expressions.flatMap((x) => assign(x, scope));
         if (e.type === 'CallExpression') { const p = []; const b = callExpr(e, scope, p, false); return [...p, b]; }

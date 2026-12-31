@@ -64,6 +64,35 @@ function maker(seed) {
     };
 }
 
+/** Loops that count, in every shape tools/counted.mjs has to tell apart: ends that move while the loop runs (by its body, by a function it calls), ends behind a decimal point, steps up and down, counters nobody reads or somebody changes. */
+function loopMaker(seed) {
+    let s = seed >>> 0;
+    const next = () => { s = (Math.imul(s ^ (s >>> 15), 0x2c1b3c6d) + 0x9e3779b9) >>> 0; let t = Math.imul(s ^ (s >>> 13), 0x297a2d39); t ^= t >>> 16; return (t >>> 0) / 4294967296; };
+    const int = (n) => Math.floor(next() * n), pick = (a) => a[int(a.length)];
+    let id = 0;
+    const small = () => String(int(9) - 2), half = () => pick(['2.5', '-0.5', 'a / 2', 'H', 'H + 1', 'b / 3 + 2', 'c * 0.5', '3.0000000001', '4 - 0.0000000001']);
+    const whole = (vars) => pick([small(), small(), pick(vars), pick(vars), `${pick(vars)} + ${int(4)}`, `${pick(vars)} - ${int(4)}`, `N`, 'N + 1', 'G', 'G - 1', 'M.length', 'M.length - 1', 'M.length + 2', 'L[2]', 'L[1 + mod(a, L.length)]', 'Math.floor(H)', 'idiv(b + 9, 2)', `Math.min(${pick(vars)}, 6)`, `-${pick(vars)}`, `${int(9)} - ${pick(vars)}`, 'a * 2']);
+    const loop = (vars, depth) => {
+        const i = pick(['i', 'j', 'k']) + (int(3) ? id++ : ''), up = int(3) > 0, step = pick([1, 1, 1, 2, 3]);
+        const from = int(8) ? whole(vars) : half(), to = int(4) ? whole(vars) : half(), outside = !int(7);
+        const inner = [...vars.filter((v) => v !== i), i], lines = [], n = 1 + int(3);
+        for (let k = 0; k < n; k++) {
+            const w = int(15);
+            lines.push(w < 4 ? `T = mod(T * 3 + Math.round(${i} * 8), 10007);` : w < 7 ? 'T = mod(T * 5 + 1, 10007);' : w === 7 ? `${pick(['a', 'b', 'c'])} ${pick(['+=', '-='])} 1;` : w === 8 ? pick(['M.push(1);', 'if (M.length > 2) { M.removeAt(1); }', 'if (M.length > 0) { M.pop(); }'])
+                : w === 9 ? 'touch(1);' : w === 10 ? 'look();' : w === 11 ? `if (mod(T, 5) == ${int(5)}) { ${pick(['break', 'continue'])}; }` : w === 12 ? `if (T > 9000) { ${i} += 1; }` : w === 13 ? 'L[2] = mod(L[2] + 1, 6);' : depth < 2 ? loop(inner, depth + 1) : 'T += 1;');
+        }
+        const end = `${up ? (int(2) ? '<' : '<=') : int(2) ? '>' : '>='}`, on = step === 1 ? `${i}${up ? '++' : '--'}` : int(2) ? `${i} ${up ? '+=' : '-='} ${step}` : `${i} = ${i} ${up ? '+' : '-'} ${step}`;
+        const test = int(6) ? `${i} ${end} ${to}` : `${to} ${{ '<': '>', '<=': '>=', '>': '<', '>=': '<=' }[end]} ${i}`;
+        return outside ? `{\nlet ${i} = 7;\nfor (${i} = ${from}; ${test}; ${on}) {\n${lines.join('\n')}\n}\nT = mod(T * 7 + Math.round(${i} * 8), 10007);\n}` : `for (let ${i} = ${from}${int(6) ? '' : `, z${id} = ${small()}`}; ${test}; ${on}) {\n${lines.join('\n')}\n}`;
+    };
+    return () => {
+        id = 0;
+        const body = Array.from({ length: 2 + int(3) }, () => loop(['a', 'b', 'c'], 0)).join('\n');
+        return `const N = ${2 + int(4)};\nlet T = 0;\nlet G = 3;\nlet H = 2.5;\nlet L = [3, 4, 1, 5];\nlet M = [1, 1, 1];\nlet OUT = [];\nlet done = 0;\nfunction look() { T = mod(T * 11 + G, 10007); }\nfunction deep(v) { G = mod(G + v, 7); M.push(v); }\nfunction touch(v) { deep(v); H += 0.5; if (H > 6) { H = 1.5; } }\n`
+            + `function f(a, b) {\nlet c = a + b;\n${body}\nreturn T;\n}\non('start', 'o', function () {\nfor (let p = -1; p < 4; p++) {\nfor (let q = -1; q < 4; q += 2) {\nT = 1; G = 3; H = 2.5; M = [1, 1, 1];\nlet r = f(p, q);\nOUT.push(r);\nOUT.push(T);\nOUT.push(M.length);\n}\n}\nlet a = 2, b = 3, c = 4;\nT = 1; G = 3; H = 2.5; M = [1, 1, 1];\n${body}\nOUT.push(T);\ndone = 1;\n});\n`;
+    };
+}
+
 /** The program as JavaScript, lists counted from 1 and strict about their range. */
 function asJavaScript(src) {
     const list = (init) => {
@@ -72,6 +101,8 @@ function asJavaScript(src) {
             get: (t, k) => {
                 if (k === 'length') return t.length;
                 if (k === 'push') return (v) => t.push(v);
+                if (k === 'pop') return () => t.pop();
+                if (k === 'removeAt') return (n) => t.splice(n - 1, 1);
                 if (k === 'includes') return (v) => t.includes(v);
                 if (k === 'indexOf') return (v) => t.indexOf(v) + 1;
                 if (k === Symbol.iterator) return function* () { for (let i = 0; i < t.length; i++) yield t[i]; };
@@ -81,10 +112,10 @@ function asJavaScript(src) {
             set: (t, k, v) => { if (!(Number(k) >= 1 && Number(k) <= t.length)) throw new Error('range ' + String(k)); t[Number(k) - 1] = v; return true; },
         });
     };
-    const js = src.replace(/let (\w+) = (\[[^\]]*\]);/g, 'let $1 = list($2);');
+    const js = src.replace(/let (\w+) = (\[[^\]]*\]);/g, 'let $1 = list($2);').replace(/(^|; )M = (\[[^\]]*\]);/gm, '$1M = list($2);');
     let steps = 0;
-    const run = new Function('list', 'mod', 'clamp', 'on', 'tick', js.replace(/^((?:for|while|do)\b.*\{)\n/gm, '$1 tick();\n') + '\nreturn OUT;');
-    const out = run(list, (a, b) => a - Math.floor(a / b) * b, (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v) > hi ? hi : Math.min(Math.max(v, lo), hi), (e, o, fn) => fn(), () => { if (++steps > 200000) throw new Error('long'); });
+    const run = new Function('list', 'mod', 'clamp', 'idiv', 'on', 'tick', js.replace(/^((?:for|while|do)\b.*\{)\n/gm, '$1 tick();\n') + '\nreturn OUT;');
+    const out = run(list, (a, b) => a - Math.floor(a / b) * b, (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v) > hi ? hi : Math.min(Math.max(v, lo), hi), (a, b) => Math.floor(a / b), (e, o, fn) => fn(), () => { if (++steps > 200000) throw new Error('long'); });
     return Array.from({ length: out.length }, (_, i) => Number(out[i + 1]) + 0);
 }
 
@@ -100,12 +131,12 @@ function asBlocks(src) {
     return run.list('OUT').map(Number);
 }
 
-/** -> { ran, failures: [{ seed, why, src }] } */
-export function fuzz({ programs = 200, seed = 1 } = {}) {
+/** loops: only programs of loops. -> { ran, failures: [{ seed, why, src }] } */
+export function fuzz({ programs = 200, seed = 1, loops = false } = {}) {
     const failures = [];
     let ran = 0;
     for (let i = 0; i < programs; i++) {
-        const src = maker(seed * 100003 + i * 7919)();
+        const src = (loops ? loopMaker : maker)(seed * 100003 + i * 7919)();
         let want;
         try { want = asJavaScript(src); } catch (e) { if (/long|call stack/.test(e.message)) continue; failures.push({ seed: i, why: 'JavaScript: ' + e.message, src }); continue; }
         ran++;
@@ -120,7 +151,7 @@ export function fuzz({ programs = 200, seed = 1 } = {}) {
 
 if (process.argv[1] && import.meta.url === url.pathToFileURL(path.resolve(process.argv[1])).href) {
     const opt = (k, d) => { const i = process.argv.indexOf('--' + k); return i >= 0 ? Number(process.argv[i + 1]) : d; };
-    const r = fuzz({ programs: opt('programs', 200), seed: opt('seed', 1) });
+    const r = fuzz({ programs: opt('programs', 200), seed: opt('seed', 1), loops: process.argv.includes('--loops') });
     console.log(`${r.ran} programs, ${r.failures.length} differ`);
     for (const f of r.failures.sort((a, b) => a.src.length - b.src.length).slice(0, 2)) console.log(`--- ${f.seed}: ${f.why}\n${f.src}`);
     process.exit(r.failures.length ? 1 : 0);

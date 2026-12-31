@@ -176,7 +176,7 @@ export async function buildWork(arg, { out } = {}) {
     const info = Object.fromEntries(work.objects.map((o) => [o.id, { kind: o.kind, clear: o.kind === 'textBox' && o.entity.bgColor === 'transparent' && !extra.objects.includes(o), scene: o.scene ?? sceneNames[0], first: (o.scene ?? sceneNames[0]) === sceneNames[0], pictures: o.pictures.map((p) => p.name), sounds: o.sounds.map((s) => s.name), soundIds: Object.fromEntries(o.sounds.map((s, i) => [s.name, soundIds[o.id][i]])) }]));
     let prog;
     try {
-        prog = compileProgram([expanded], { asIs: !!work.asIs, speed: work.speed ?? 60, blankLists: Object.keys(data).filter((l) => data[l].includes('')), data: { ...data, ...consts }, consts, objects: ids, scenes: sceneOf, info, tables: tables.known, names: work.names, nameArgs: { ...(models?.nameArgs ?? NO_MODELS), turnTo: { index: 0, names: viewed, what: 'views(...) 그림을 가진 오브젝트' } }, nameOf: (o) => work.objects.find((x) => x.id === o)?.name ?? o, ...(work.options ?? {}) });
+        prog = compileProgram([expanded], { asIs: !!work.asIs, speed: work.speed ?? 60, blankLists: Object.keys(data).filter((l) => data[l].includes('')), data: { ...data, ...consts }, loose: [...Object.keys(work.range ?? {}), ...(work.shared ?? []), ...(work.realtime ?? [])], consts, objects: ids, scenes: sceneOf, info, tables: tables.known, names: work.names, nameArgs: { ...(models?.nameArgs ?? NO_MODELS), turnTo: { index: 0, names: viewed, what: 'views(...) 그림을 가진 오브젝트' } }, nameOf: (o) => work.objects.find((x) => x.id === o)?.name ?? o, ...(work.options ?? {}) });
     } catch (e) {
         if (!(e instanceof CompileErrors)) throw new BuildError('컴파일: ' + e.message + (process.env.EJS_DEBUG ? '\n' + e.stack : ''));
         const lines = expanded.split('\n');

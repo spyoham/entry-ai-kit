@@ -68,6 +68,8 @@ if (part(1)) {
 if (part(5)) {
     const r = fuzz({ programs: 120, seed: 1 });
     ok(r.failures.length === 0, `무작위 프로그램 ${r.ran}개가 자바스크립트와 같음` + (r.failures.length ? `: ${r.failures[0].why}\n${r.failures[0].src}` : ''));
+    const l = fuzz({ programs: 200, seed: 3, loops: true });
+    ok(l.failures.length === 0, `무작위 반복 ${l.ran}개가 자바스크립트와 같음 ("n번 반복하기"로 바뀌는 것과 그대로 두는 것)` + (l.failures.length ? `: ${l.failures[0].why}\n${l.failures[0].src}` : ''));
 }
 
 // ---- 3. the parts, against JavaScript

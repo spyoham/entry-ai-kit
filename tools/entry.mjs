@@ -1,7 +1,8 @@
 // Runs a work in the real Entry: opens the editor of playentry.org without logging in, loads the work
-// there, runs its test.mjs with a clock that counts frames, then lets it run by itself and measures the
-// speed. Nothing is saved or sent: requests that would change something are stopped.
-//   node tools/entry.mjs works/<name> [--seconds 4] [--no-test] [--keys right,space]
+// there, runs its test.mjs with a clock that counts frames, then does the heaviest part of the test once more
+// in real time and measures the speed. Nothing is saved or sent: requests that would change something are stopped.
+//   node tools/entry.mjs works/<name> [--seconds 4]
+//   node tools/entry.mjs works/<name> --no-test [--keys right,space]     lets it run by itself, with these keys held
 //   node tools/entry.mjs works/<name> --open       opens it in a window for the person to play and to look at the blocks
 // Writes out/<name>-엔트리.png (the pictures the test takes, and the blocks). Needs the internet.
 // Part of the Entry AI kit. Made by spyoham.
@@ -83,7 +84,8 @@ try {
     console.log(`불러옴: 오브젝트 ${loaded.objects}개, 블록 ${loaded.blocks}개`);
 
     const shots = [];
-    let busy = null;
+    let busy = null, played = null;
+    const seconds = Number(opt('seconds', 4));
     if (hasTest) {
         const r = await page.evaluate(async ({ here, seed, names, plays }) => (await import(here + 'entry-page.js')).test(here + 'test.mjs', { seed, names, plays }), { here: HERE, seed: 1, names: built.names, plays: await plays(built, testFile) ?? [] });
         shots.push(...r.shots);
@@ -95,16 +97,20 @@ try {
         console.log(`시험: 실제 엔트리에서 ${r.frame}프레임`);
         busy = r.heaviest;
         if (busy) {
-            const ms = busy.tick + busy.draw, limit = 1000 / r.want;
-            console.log(`시험에서 가장 무거운 1초 (${busy.from}~${busy.to}프레임): 한 프레임에 계산 ${busy.tick.toFixed(1)} ms + 그리기 ${busy.draw.toFixed(1)} ms, 한도 ${limit.toFixed(0)} ms → ${ms > limit ? `느림: 초당 ${(1000 / ms).toFixed(0)}프레임쯤. AGENTS.md 의 "Speed" 대로 줄입니다` : ms > limit * 0.6 ? '한도 안: 느린 컴퓨터에서는 끊길 수 있음' : '넉넉함'}`);
+            const ms = busy.tick + busy.draw, limit = 1000 / r.want, one = (v) => v.toFixed(1);
+            console.log(`한 프레임의 계산: ${r.scenes.map((s) => `${r.scenes.length > 1 ? `${s.name} ` : ''}보통 ${one(s.usual)} ms`).join(' · ')}, 가장 무거운 1초 ${one(busy.tick)} ms (그리기 ${one(busy.draw)} ms), 한도 ${limit.toFixed(0)} ms → ${ms > limit ? `느림: 초당 ${(1000 / ms).toFixed(0)}프레임쯤. AGENTS.md 의 "Speed" 대로 줄입니다` : ms > limit * 0.6 ? '한도 안: 느린 컴퓨터에서는 끊길 수 있음' : '넉넉함'}`);
+            played = r.errors.length || r.testError ? null : await page.evaluate(async ({ here, seconds }) => (await import(here + 'entry-page.js')).replay(seconds), { here: HERE, seconds });
+            if (played) console.log(`속도: 초당 ${played.fps.toFixed(0)}프레임 (작품 속도 ${played.want}). 시험이 한 그대로, 가장 붐비는 ${played.seconds.toFixed(0)}초${r.scenes.length > 1 ? `(장면 ${played.scene})` : ''}를 실제 시간으로 돌려 잰 것`);
+            if (played) tell('실제 시간으로 돌릴 때 난 오류:', played.errors);
         }
     }
-    const seconds = Number(opt('seconds', 4));
-    const s = await page.evaluate(async ({ here, seconds, keys }) => (await import(here + 'entry-page.js')).speed(seconds, keys), { here: HERE, seconds, keys: (opt('keys', '') || '').split(',').filter(Boolean).map(keyCode) });
-    shots.push(...s.shots);
+    // without a test (or when its play cannot be had again): as it runs by itself, which is only its first screen
+    const s = await page.evaluate(async ({ here, seconds, keys }) => (await import(here + 'entry-page.js')).speed(seconds, keys), { here: HERE, seconds: played ? 1 : seconds, keys: (opt('keys', '') || '').split(',').filter(Boolean).map(keyCode) });
+    if (!played) shots.push(...s.shots);
     if (s.errors.length) { code = 1; console.log('실제 엔트리에서 난 오류:'); for (const e of s.errors) console.log('  ' + e); }
-    console.log(`${busy ? '아무것도 누르지 않고 돌릴 때' : '속도'}: 초당 ${s.fps.toFixed(0)}프레임 (작품 속도 ${s.want}), 계산 한 프레임에 평균 ${s.tick.toFixed(1)} ms / 최대 ${s.worst.toFixed(1)} ms, 그리기 ${s.draw.toFixed(1)} ms (이 컴퓨터에서, ${seconds}초 동안)`);
-    if (s.fps < s.want * 0.85) console.log(s.tick + s.draw < 600 / s.want ? '  (계산과 그리기는 한도 안입니다. 이 컴퓨터가 지금 다른 일로 바빠서 느리게 나온 것이니 작품을 고칠 것은 없습니다)' : '  주의: 실제 엔트리에서는 느립니다 (node tools/help.mjs 느림)');
+    if (!played) console.log(`속도${opt('keys') ? '' : ' (첫 화면을 아무것도 누르지 않고 돌린 것: 하는 동안의 속도가 아님)'}: 초당 ${s.fps.toFixed(0)}프레임 (작품 속도 ${s.want}), 계산 한 프레임에 평균 ${s.tick.toFixed(1)} ms / 최대 ${s.worst.toFixed(1)} ms, 그리기 ${s.draw.toFixed(1)} ms (이 컴퓨터에서, ${seconds}초 동안)`);
+    const now = played ?? s;
+    if (now.fps < now.want * 0.85) console.log(now.tick + now.draw < 600 / now.want ? '  (계산과 그리기는 한도 안입니다. 이 컴퓨터가 지금 다른 일로 바빠서 느리게 나온 것이니 작품을 고칠 것은 없습니다)' : '  주의: 실제 엔트리에서는 느립니다 (node tools/help.mjs 느림)');
 
     // the blocks as a person sees them
     const blocks = [];

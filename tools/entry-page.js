@@ -131,11 +131,30 @@ function repeatable(run) {
     return { t, rewind: () => { at = 0; } };
 }
 
+/** what a test does to the work, so that it can be done again (replay) */
+const ACTS = {
+    key(type, code) { press(type, code); },
+    point(type, x, y) { pointer(type, x, y); },
+    draw() { E.stage.updateForce(); },
+    answer(text) { this.answers.push(text); },
+    server(o) { samples.set(o); },
+    /** the clock on the wall is put on or back; the timers of Entry itself (the stopwatch, the ends of sounds) go by it too and are put along */
+    clock(at) {
+        const by = moment(Date.now(), ...at) - Date.now();
+        K.base += by;
+        for (const timer of [E.engine.projectTimer, E.engine.engineTimer]) for (const k of ['start', 'pauseStart']) if (timer?.[k]) timer[k] += by;
+    },
+    set(name, value) { if (Array.isArray(value)) this._var(name, 'lists_').setArray(value.map((data) => ({ data: typeof data === 'boolean' ? Number(data) : data }))); else this._var(name, 'variables_').setValue(value); },
+};
+
 class RealRun {
-    constructor() { this.spent = []; this.drawn = []; this.frame = 0; this.failed = []; this.shots = []; this.logs = []; this.answers = []; this.at = { x: 0, y: 0 }; this.plays = []; this.solved = 0; this.let = new Map(); this.rest = null; this.asked = false; }
+    constructor() { this.takes = []; this.sceneAt = []; this.spent = []; this.drawn = []; this.frame = 0; this.failed = []; this.shots = []; this.logs = []; this.answers = []; this.at = { x: 0, y: 0 }; this.plays = []; this.solved = 0; this.let = new Map(); this.rest = null; this.asked = false; }
     get running() { return E.engine.isState('run'); }
     get errors() { return errors; }
-    begin() {
+    /** does something to the work and keeps it in mind. takes: one for every start of the work: { seed, from: its first frame, log: [[frame, what, …]] } */
+    _act(what, ...a) { this.takes.at(-1)?.log.push([this.frame, what, a]); ACTS[what].apply(this, a); return this; }
+    begin(seed = null) {
+        this.takes.push({ seed, from: this.frame, log: [] });
         K.base = BEGINS() - K.time;               // (the same day and time as in the check)
         const w = E.EXPANSION_BLOCK?.weather;
         if (w?.isInitialized) { w.isInitialized = false; w.init(); }        // (it asks for the day once)
@@ -158,9 +177,10 @@ class RealRun {
             E.engine.update();
             K.move(K.time);
             this.spent[this.frame] = K.real.now() - t;
+            this.sceneAt[this.frame] = E.scene.selectedScene?.name;
             if (waits.length && this.direct) { this.rest = n - i - 1; throw SETTLE; }
             if (this.asked) { this.asked = false; this.itself = true; this.rest = n - i - 1; throw AGAIN; }
-            if (this.frame % 12 === 0) { const d = K.real.now(); E.stage.updateForce(); this.drawn[this.frame] = K.real.now() - d; }
+            if (this.frame % 12 === 0 && !this.repeats) { const d = K.real.now(); E.stage.updateForce(); this.drawn[this.frame] = K.real.now() - d; }
         }
         return this;
     }
@@ -178,15 +198,21 @@ class RealRun {
         const seen = this.drawn.slice(best.from, best.to + 1).filter((v) => v !== undefined);
         return { from: best.from, to: best.to, tick: best.sum / n, draw: seen.length ? seen.reduce((a, b) => a + b, 0) / seen.length : 0 };
     }
+    /** what a frame takes in each scene, in ms: { name, frames, usual (the middle), high (19 of 20 take less) } */
+    scenes() {
+        const by = new Map();
+        for (const t of this.takes.keys()) for (let i = this.takes[t].from + 31; i <= (this.takes[t + 1]?.from ?? this.frame); i++) { const n = this.sceneAt[i]; if (this.spent[i] === undefined) continue; if (!by.has(n)) by.set(n, []); by.get(n).push(this.spent[i]); }
+        return [...by].map(([name, l]) => { l.sort((a, b) => a - b); return { name, frames: l.length, usual: l[l.length >> 1], high: l[Math.floor(l.length * 0.95)] }; }).filter((s) => s.frames >= 10);
+    }
     seconds(s) { return this.frames(Math.round(s * (E.FPS || 60))); }
     restart() { throw AGAIN; }
     _again(what) { if (this.let.get(what) === this.frame) this.frames(1); }
-    keyDown(k) { this._again(keyCode(k)); press('keydown', keyCode(k)); return this; }
-    keyUp(k) { press('keyup', keyCode(k)); this.let.set(keyCode(k), this.frame); return this; }
+    keyDown(k) { this._again(keyCode(k)); return this._act('key', 'keydown', keyCode(k)); }
+    keyUp(k) { this._act('key', 'keyup', keyCode(k)); this.let.set(keyCode(k), this.frame); return this; }
     press(k, n = 1) { this.keyDown(k); this.frames(n); return this.keyUp(k); }
-    mouse(x, y) { this.at = { x, y }; pointer('move', x, y); return this; }
-    mouseDown(x, y) { this._again('mouse'); if (x !== undefined) this.mouse(x, y); E.stage.updateForce(); pointer('down', this.at.x, this.at.y); return this; }
-    mouseUp() { pointer('up', this.at.x, this.at.y); this.let.set('mouse', this.frame); return this; }
+    mouse(x, y) { this.at = { x, y }; return this._act('point', 'move', x, y); }
+    mouseDown(x, y) { this._again('mouse'); if (x !== undefined) this.mouse(x, y); return this._act('draw')._act('point', 'down', this.at.x, this.at.y); }
+    mouseUp() { this._act('point', 'up', this.at.x, this.at.y); this.let.set('mouse', this.frame); return this; }
     drag(x1, y1, x2, y2, n = 20) { this.mouseDown(x1, y1); this.frames(1); for (let k = 1; k <= n; k++) { this.mouse(x1 + ((x2 - x1) * k) / n, y1 + ((y2 - y1) * k) / n); this.frames(1); } return this.mouseUp(); }
     _middle(id, n) {
         const o = E.container.getObject(id);
@@ -196,14 +222,8 @@ class RealRun {
         const align = o.objectType === 'textBox' && !e.getLineBreak() ? e.getTextAlign() : 0;
         return [e.getX() + (align ? (align === 1 ? 1 : -1) * e.getWidth() * e.getScaleX() / 2 : 0), e.getY()];
     }
-    answer(text) { this.answers.push(String(text)); return this; }
-    /** the clock on the wall is put on or back; the timers of Entry itself (the stopwatch, the ends of sounds) go by it too and are put along */
-    clock(...at) {
-        const by = moment(Date.now(), ...at) - Date.now();
-        K.base += by;
-        for (const timer of [E.engine.projectTimer, E.engine.engineTimer]) for (const k of ['start', 'pauseStart']) if (timer?.[k]) timer[k] += by;
-        return this;
-    }
+    answer(text) { return this._act('answer', String(text)); }
+    clock(...at) { return this._act('clock', at); }
     /** repeats what tools/solve.mjs found */
     solve({ keys = [], goal }) {
         const known = this.plays[this.solved++];
@@ -225,7 +245,7 @@ class RealRun {
         return v;
     }
     get(name) { if (E.variableContainer.lists_.some((x) => this.nameOf(x) === name)) return this.list(name); const v = this._var(name, 'variables_').getValue(); return typeof v === 'string' && v !== '' && !Number.isNaN(Number(v)) ? Number(v) : v; }
-    set(name, value) { if (Array.isArray(value)) this._var(name, 'lists_').setArray(value.map((data) => ({ data: typeof data === 'boolean' ? Number(data) : data }))); else this._var(name, 'variables_').setValue(value); return this; }
+    set(name, value) { return this._act('set', name, value); }
     list(name) { return this._var(name, 'lists_').getArray().map((x) => plain(x.data)); }
     _entity(e, id) {
         const count = (o) => (o ? o._graphicsData?.length ?? o.geometry?.graphicsData?.length ?? o.graphics?._instructions?.length ?? o.graphics?.instructions?.length ?? 0 : 0);
@@ -242,7 +262,7 @@ class RealRun {
     shot(name = `${this.frame}프레임`) { if (this.shots.length < 9) this.shots.push({ name: '엔트리: ' + name, image: picture() }); return this; }
     expect(cond, message) { if (!cond) this.failed.push(message ?? '기대와 다름'); return this; }
     log(...a) { this.logs.push(a.join(' ')); return this; }
-    server(o) { samples.set(o); return this; }
+    server(o) { return this._act('server', o); }
 }
 
 Object.assign(RealRun.prototype, STEPS);
@@ -265,11 +285,12 @@ function ownRandom(seed) {
     return { again: (other = seed) => { own = seeded(other); }, end: () => { for (const [b, f] of kept) b.func = f; Math.random = page; } };
 }
 
+let last = null;             // the run of the test, for replay
 export async function test(address, { seed, plays = [], names = {} }) {
     const module = await import(address);
     errors.length = 0;
     const random = ownRandom(seed);
-    const run = new RealRun();
+    const run = last = new RealRun();
     run.plays = plays;
     run.nameOf = (v) => names[v.id_] ?? v.getName();
     // (Entry stops and starts by promises, which do not come while the test holds the clock)
@@ -278,7 +299,7 @@ export async function test(address, { seed, plays = [], names = {} }) {
     let testError = null;
     K.hold();
     try {
-        run.begin();
+        run.begin(seed);
         const { t, rewind } = repeatable(run);
         for (let more = true; more;) {
             more = false;
@@ -291,8 +312,9 @@ export async function test(address, { seed, plays = [], names = {} }) {
                 E.pressedKeys.length = 0;
                 run.answers.length = 0;
                 // (a work that starts itself anew goes on with its random numbers)
-                if (run.itself) run.itself = false; else random.again(run.seed);
-                run.begin();
+                const itself = run.itself;
+                if (itself) run.itself = false; else random.again(run.seed);
+                run.begin(itself ? null : run.seed ?? seed);
             }
         }
         if (!run.shots.length) run.shot('끝');
@@ -302,7 +324,62 @@ export async function test(address, { seed, plays = [], names = {} }) {
     E.pressedKeys.length = 0;
     // the timers the page itself had asked for meanwhile are gone: start the drawing and the engine's clock again
     E.stage.render();
-    return { shots: run.shots, logs: run.logs, failed: run.failed, errors: [...errors], testError, frame, heaviest: run.heaviest(), want: E.FPS || 60 };
+    return { shots: run.shots, logs: run.logs, failed: run.failed, errors: [...errors], testError, frame, heaviest: run.heaviest(), scenes: run.scenes(), want: E.FPS || 60 };
+}
+
+/**
+ * The heaviest place of the test once more, with everything the test did, now as fast as the clock on the wall goes: how many
+ * frames a second does a player see there? -> { fps, want, scene, tick, draw, errors }, or null
+ */
+export async function replay(seconds) {
+    const run = last, h = run?.heaviest(), want = E.FPS || 60;
+    if (!h) return null;
+    const k = run.takes.findLastIndex((t) => t.from < h.to), take = run.takes[k];
+    if (!take || take.seed === null) return null;           // (the work began itself anew: its random numbers cannot be had again)
+    const end = run.takes[k + 1]?.from ?? run.frame, n = Math.min(Math.round(seconds * want), end - take.from - 1);
+    const from = Math.max(take.from, Math.min(end - n, Math.round((h.from + h.to - n) / 2)));
+    errors.length = 0;
+    const random = ownRandom(take.seed), again = new RealRun(), tick = [], drawn = [];
+    again.nameOf = run.nameOf;
+    again.repeats = true;
+    again.frame = take.from;
+    let i = 0, took = 0;
+    const acts = () => { while (i < take.log.length && take.log[i][0] <= again.frame) { const [, what, a] = take.log[i++]; again._act(what, ...a); } };
+    const settle = async () => { if (!waits.length) return; for (const go of waits.splice(0)) go(); for (let j = 0; j < 3; j++) await wait(0); };
+    K.hold();
+    try {
+        K.move((take.from * 1000) / want);
+        pointer('move', 0, 0);                  // (where it is when a test begins)
+        again.begin(take.seed);
+        while (again.frame < from && again.running) { acts(); again.frames(1); await settle(); if (again.frame % 200 === 0) await wait(0); }
+        const t0 = K.real.now();
+        await new Promise((ok, no) => {
+            let busy = false;
+            const id = K.real.setInterval.call(window, async () => {
+                if (busy) return;
+                busy = true;
+                try {
+                    const a = K.real.now();
+                    acts();
+                    again.frames(1);
+                    const b = K.real.now();
+                    E.stage.updateForce();
+                    tick.push(b - a);
+                    drawn.push(K.real.now() - b);
+                    await settle();
+                    if (tick.length >= n || !again.running) { K.real.clearInterval.call(window, id); ok(); }
+                } catch (e) { K.real.clearInterval.call(window, id); if (e === AGAIN) ok(); else no(e); }
+                busy = false;
+            }, E.tickTime ?? 16);
+        });
+        took = (K.real.now() - t0) / 1000;
+    } finally { random.end(); K.release(); }
+    const scene = run.sceneAt[h.to];
+    if (!E.engine.isState('stop')) await E.engine.toggleStop();
+    E.pressedKeys.length = 0;
+    E.stage.render();
+    const mean = (l) => l.reduce((a, b) => a + b, 0) / (l.length || 1);
+    return tick.length < 20 ? null : { fps: Math.min(want, tick.length / took), want, scene, seconds: took, tick: mean(tick), draw: mean(drawn), errors: [...errors] };
 }
 
 export async function speed(seconds, keys) {
