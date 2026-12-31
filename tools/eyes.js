@@ -1,6 +1,9 @@
 // Looks at the pictures of a check the way a person would: texts that cannot be read, things that never come to be seen,
 // a screen of one flat colour. Every object in question is drawn with and without it, and the pixels are compared.
 // In the browser (sheet.html). Part of the Entry AI kit. Made by spyoham.
+import { textBounds } from './runner/text.js';
+import { beyond } from './lines.mjs';
+
 const W = 960, H = 540;
 const light = (r, g, b) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
 const contrast = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
@@ -15,9 +18,19 @@ function face(o) {
     return { y: o.y - band / 2, half: half - band / 2, top, bottom, band };
 }
 
+/** what stays in its place to be read or pressed: buttons, sliders, the display, plates of texts, graphs. -> its edges [left, bottom, right, top], or null */
+function fixture(o, plated) {
+    const { id } = o.target, name = o.picture?.name ?? '';
+    if (!(/^(보통|올림|누름|고름)/.test(name) || /^(slider|graph)$/.test(name) || (/^hud\d+/.test(id) && o.type !== 'textBox') || (isPlate(o) && plated.has(id)))) return null;
+    // (without the shadow at the edge of the picture)
+    const w = (o.width * Math.abs(o.scaleX)) / 2 - 2.5, h = (o.height * Math.abs(o.scaleY)) / 2 - 2.5;
+    return [o.x - w, o.y - h, o.x + w, o.y + h];
+}
+const shown = (id) => id.replace(/_(track|plate)$/, '');
+
 // (vm.displayList goes from the back to the front)
 export class Eyes {
-    constructor(renderer, vm) { this.renderer = renderer; this.vm = vm; this.texts = new Map(); this.things = new Map(); this.across = new Map(); this.under = new Map(); this.over = new Map(); this.wide = new Map(); this.cut = new Map(); this.half = new Map(); this.band = new Map(); this.high = new Map(); this.flat = []; this.flatOf = new Map(); }
+    constructor(renderer, vm) { this.renderer = renderer; this.vm = vm; this.texts = new Map(); this.things = new Map(); this.across = new Map(); this.under = new Map(); this.over = new Map(); this.wide = new Map(); this.cut = new Map(); this.half = new Map(); this.pairs = new Map(); this.lids = new Map(); this.band = new Map(); this.high = new Map(); this.flat = []; this.flatOf = new Map(); }
 
     /** the stage as it is, the part r of it: pixels from the lower left */
     _read(r) {
@@ -33,6 +46,9 @@ export class Eyes {
     }
     /** where the letters of a text box are: [left, bottom, right, top] on the stage */
     _place(e) {
+        // (several lines without line breaks: Entry takes them for one long line, and measures that)
+        const seen = !e.lineBreak && /\n/.test(e.text) ? textBounds(e) : null;
+        if (seen) return [e.x + seen[0] * Math.abs(e.scaleX), e.y - seen[3] * Math.abs(e.scaleY), e.x + seen[2] * Math.abs(e.scaleX), e.y - seen[1] * Math.abs(e.scaleY)];
         const w = e.width * Math.abs(e.scaleX), h = e.height * Math.abs(e.scaleY), left = e.x - (e.lineBreak || e.textAlign === 0 ? w / 2 : e.textAlign === 1 ? 0 : w);
         // (without line breaks the place of the object is the middle of the FIRST line)
         const lines = String(e.text).split('\n').length, line = h / lines;
@@ -47,12 +63,14 @@ export class Eyes {
         const others = vm.displayList.slice(0, at).filter((o) => o.kind === 'entity' && o.visible && o.type !== 'textBox' && o.picture && o.alpha > 0.3 && o.width * Math.abs(o.scaleX) > 14 && o.width * Math.abs(o.scaleX) < 470 && mine(o.target.id) && reach(o)).slice(0, 12);
         // (a plate that is under the whole text is what a text should have)
         const half = (o) => o.width * Math.abs(o.scaleX) / 2;
-        const under = (o) => isPlate(o) && (o.x - half(o) + 240) * 2 <= r.x + 8 && (o.x + half(o) + 240) * 2 >= r.x + r.w - 8;
-        if (others.every(under)) return;
+        const own = (o) => isPlate(o) || (/_(plate|track)$/.test(o.target.id) && o.target.id.replace(/_[a-z]+$/, '') === e.target.id.replace(/_(label|high|half|low)$/, ''));
+        const under = (o) => own(o) && (o.x - half(o) + 240) * 2 <= r.x + 8 && (o.x + half(o) + 240) * 2 >= r.x + r.w - 8;
+        // (what is behind such a plate shines through a little: no matter)
+        const plate = others.map(under).lastIndexOf(true), before = others.slice(plate + 1);
+        if (!before.length) return;
         e.visible = false;
         const bare = this._read(r);
-        for (const o of others) {
-            if (under(o)) continue;
+        for (const o of before) {
             // its own plate, too short for it
             if (isPlate(o) && Math.abs(o.y - (r.y + r.h / 2) / 2 + 135) < 10 && half(o) * 4 > r.w * 0.45 && half(o) * 4 < r.w) { this.wide.set(e.target.id, { plate: o.target.id, name, w: Math.round(r.w / 2), p: Math.round(half(o) * 2) }); continue; }
             const b = this._without(o, r);
@@ -97,6 +115,34 @@ export class Eyes {
         if (Math.abs(off) > Math.max(9, 0.26 * h) && high - low < (text.lineBreak ? 0.7 : 1.1) * h && low > middle - h && high < middle + h) { k.off++; Object.assign(k, { name, side: off > 0 ? '위' : '아래', h: Math.round(2 * h), y: Math.round(middle), at: Math.round((low + high) / 2), line: text.lineBreak }); }
     }
 
+    /** controls, displays and plates that lie half over each other */
+    _pairs(fixed, name) {
+        for (const [i, a] of fixed.entries()) for (const b of fixed.slice(i + 1)) {
+            const w = Math.min(a.box[2], b.box[2]) - Math.max(a.box[0], b.box[0]), h = Math.min(a.box[3], b.box[3]) - Math.max(a.box[1], b.box[1]);
+            const area = (q) => (q[2] - q[0]) * (q[3] - q[1]), key = [a, b].map((q) => shown(q.id)).join(' ');
+            // (one that lies on the other as a whole is meant so)
+            if (w < 3 || h < 3 || w * h > 0.85 * Math.min(area(a.box), area(b.box)) || this.pairs.has(key)) continue;
+            this.pairs.set(key, { ids: [a, b].map((q) => shown(q.id)), w: Math.round(w), h: Math.round(h), name });
+        }
+    }
+
+    /** letters that something fixed in front of them hides: r the place of the text, alone the letters by themselves, a as it is, b without the text */
+    _lid(e, r, alone, a, b, fixed, name) {
+        const hidden = [];
+        let all = 0;
+        for (let i = 0; i < alone.length; i += 4) if (alone[i] < 70) { all++; if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) <= 12) hidden.push(i); }
+        // (half a letter)
+        if (hidden.length < Math.max(24, 0.35 * all / String(e.text).replace(/\s/g, '').length)) return;
+        const { vm } = this, at = vm.displayList.indexOf(e);
+        for (const f of fixed) {
+            if (vm.displayList.indexOf(f.o) < at || f.id === e.target.id + '_plate') continue;
+            const c = this._without(f.o, r);
+            let n = 0;
+            for (const i of hidden) if (Math.abs(a[i] - c[i]) + Math.abs(a[i + 1] - c[i + 1]) + Math.abs(a[i + 2] - c[i + 2]) > 40) n++;
+            if (n > hidden.length / 2) { this.lids.set(e.target.id, { by: shown(f.id), name }); return; }
+        }
+    }
+
     /** a text that runs into the title of its plate, or is higher than the plate. letters as above */
     _fits(e, name, mine, [low, high]) {
         const { vm } = this, [left, , right] = this._place(e), x = (left + right) / 2, y = (low + high) / 2;
@@ -127,14 +173,17 @@ export class Eyes {
                 if (over > 0.12 * (place[2] - place[0]) * (place[3] - place[1])) this.under.set(id + (c.of ?? ''), { id, name, of: c.of, ask: c.ask });
             }
         }
-        // buttons that go over the edge of the stage (texts: run.mjs looks at them all the time)
+        const plated = new Set(vm.displayList.filter((o) => o.kind === 'entity' && o.type === 'textBox').map((o) => o.target.id + '_plate'));
+        // buttons and plates of texts that go over the edge of the stage (texts: run.mjs looks at them all the time)
         for (const e of list) {
-            if (e.rotation % 360 || !/^(보통|올림|누름|고름)/.test(e.picture?.name ?? '')) continue;
+            if (e.rotation % 360 || !(/^(보통|올림|누름|고름)/.test(e.picture?.name ?? '') || (isPlate(e) && plated.has(e.target.id)))) continue;
             const w = (e.width * Math.abs(e.scaleX)) / 2 - 3, h = (e.height * Math.abs(e.scaleY)) / 2 - 3, [a, b, c, d] = [e.x - w, e.y - h, e.x + w, e.y + h];
-            const out = Math.max(-240 - a, c - 240, -135 - b, d - 135);
-            if (out > 1.5 && c > -240 && a < 240 && d > -135 && b < 135) this.cut.set(e.target.id, { name, x: [a, c].map(Math.round), y: [b, d].map(Math.round) });
+            const how = beyond([a, b, c, d], e.x, e.y);
+            if (how && c > -240 && a < 240 && d > -135 && b < 135) this.cut.set(shown(e.target.id), { name, how });
         }
 
+        const fixed = list.filter((o) => o.picture && !(o.rotation % 360) && o.alpha > 0.3).map((o) => ({ o, id: o.target.id, box: fixture(o, plated) })).filter((f) => f.box);
+        this._pairs(fixed, name);
         const letters = new Map();
         for (const e of list) {
             const { id } = e.target;
@@ -169,6 +218,7 @@ export class Eyes {
                 this.texts.set(id, known);
                 if (/^#/.test(String(bgColor))) { known.seen ||= seen.length > 0; known.best = Math.max(known.best, 9); continue; }     // (it stands on its own plate)
                 if (!whole) continue;
+                this._lid(e, r, alone, a, b, fixed, name);
                 const share = seen.length / whole;
                 if (share < 0.06) continue;
                 known.seen = true;
@@ -208,11 +258,13 @@ export class Eyes {
         for (const [id, t] of this.texts) {
             if (!t.seen) out.push(`글상자 ${id}: ${say(t)} 가 어느 그림에서도 보이지 않음 (다른 것에 가려졌거나 배경과 같은 색)`);
             else if (t.best < 2.2) out.push(`글상자 ${id}: ${say(t)} 의 색이 뒤와 비슷해 읽기 어려움 (밝기 대비 ${t.best.toFixed(1)}, 3 이상이 좋음)`);
+            else if (this.lids.has(id)) { const { by, name } = this.lids.get(id); out.push(`글상자 ${id}: 글자가 앞에 있는 ${by} 에 가려짐 (그림 "${name}"): 자리를 떼어 놓습니다`); }
             else if (t.part) out.push(`글상자 ${id}: 글의 일부가 다른 것에 가려지거나 배경에 묻힘 (그림 "${t.part}")`);
         }
         const lost = [...this.things].filter(([, seen]) => !seen).map(([id]) => id);
         if (lost.length) out.push(`오브젝트 ${lost.slice(0, 8).join(', ')}: 보이게 해 두었는데 어느 그림에도 보이지 않음 (objects 에서 배경보다 뒤에 있거나 배경과 같은 색)`);
-        if (this.cut.size) out.push(`단추가 무대 밖으로 잘림: ${[...this.cut].slice(0, 6).map(([id, k]) => `${id} (x ${k.x.join('…')}, y ${k.y.join('…')}, 그림 "${k.name}")`).join(' · ')} — 무대는 x -240…240, y -135…135`);
+        if (this.cut.size) out.push(`단추나 글의 판이 무대 밖으로 잘림: ${[...this.cut].slice(0, 6).map(([id, k]) => `${id} ${k.how}, 그림 "${k.name}"`).join(' · ')}`);
+        if (this.pairs.size) out.push(`서로 겹침: ${[...this.pairs.values()].slice(0, 5).map((p) => `${p.ids.join(' 와 ')} (가로 ${p.w}, 세로 ${p.h}, 그림 "${p.name}")`).join(' · ')} — 자리를 떼거나 폭을 줄입니다. 나란한 단추와 밀대는 row([…], { y: -112 }) 가 고르게 놓고, hud 는 맨 위 y 102 까지 씁니다`);
         for (const [id, k] of this.wide) out.push(`글상자 ${id}: 글이 그 판 ${k.plate} 보다 넓음 (글 ${k.w}, 판 ${k.p}, 그림 "${k.name}"): 판을 ${k.w + 24} 로 넓히거나 글을 줄입니다`);
         for (const [id, k] of [...this.band].slice(0, 3)) out.push(`글상자 ${id}: 글이 판 ${k.plate} 의 제목 띠에 걸침 (그림 "${k.name}"): 글을 ${Math.ceil(k.by + 5)} 만큼 아래로 옮기거나 여러 줄 상자의 height 를 그 두 배만큼 줄입니다`);
         for (const [id, k] of [...this.high].slice(0, 3)) out.push(`글상자 ${id}: 글이 그 판 ${k.plate} 보다 높음 (글 ${Math.round(k.h)}, 판의 안쪽 ${Math.round(k.p)}, 그림 "${k.name}"): 판의 height 를 ${Math.ceil((k.all + k.h - k.p + 8) / 2) * 2} 로 키우거나 fontSize 를 줄입니다`);

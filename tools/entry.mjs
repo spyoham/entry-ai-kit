@@ -16,6 +16,7 @@ import { checkCredit, ROOT } from './credit.mjs';
 import { readEnt, findAsset } from './runner/ent.js';
 import { openBrowser, letGo } from './browser.mjs';
 import { keyCode } from './builtins.mjs';
+import { stillDraft } from './draft.mjs';
 
 const EDITOR = 'https://playentry.org/ws/new';
 const HERE = 'https://playentry.org/__kit/';        // answered from this computer
@@ -139,6 +140,7 @@ try {
     await sheet.locator('#s').screenshot({ path: picture });
     console.log(`그림: ${path.relative(process.cwd(), picture)}`);
     console.log(code ? '결과: 실패' : '결과: 통과 (실제 엔트리)');
+    if (!code && stillDraft(built)) console.log('아직 처음 통과한 그대로인 초안입니다: check 가 적어 준 한 번의 손보기(빈 곳, 나중에 나오는 새것, 스스로 적은 "남은 문제")를 하고 끝냅니다');
 } catch (e) {
     code = 2;
     console.error('실제 엔트리에서 확인하지 못했습니다: ' + String(e.message).split('\n')[0]);

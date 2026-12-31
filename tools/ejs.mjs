@@ -4,6 +4,7 @@
 import { acorn } from './need.mjs';
 import { expandPagedSource, rewritePaged } from './paged.mjs';
 import { lower, cloneValues, visit, bodyOf, writeOut, isNext } from './lower.mjs';
+import { startLater } from './order.mjs';
 import { countLoops } from './counted.mjs';
 import { openNames } from './names.mjs';
 import { BUILTINS, WAITS, TEXTS, keyCode, hintFor } from './builtins.mjs';
@@ -35,7 +36,7 @@ export const MATH_PARTS = { pow: 'pow', atan2: 'atan2d', hypot: 'hypot', sign: '
 //                 and x += 1 is Entry's own block for it (change_variable) where a new work gets x = x + 1
 //   loose         names of variables that others change too (the person with a slider, other players)
 //   fastPlus, constPool, skipZeroInit, funcWeights: see docs/06-최적화.md
-export function compileProgram(sources, { consts: extConsts = {}, funcWeights = {}, tessvm = false, fastPlus = false, constPool = false, plainNumbers = !tessvm, skipZeroInit = false, objects = null, scenes = {}, info = {}, tables = {}, names = {}, nameArgs = {}, comments = true, nameOf = (id) => id, speed = 60, blankLists = [], data = {}, loose = [], asIs = false } = {}) {
+export function compileProgram(sources, { opener = {}, through = null, consts: extConsts = {}, funcWeights = {}, tessvm = false, fastPlus = false, constPool = false, plainNumbers = !tessvm, skipZeroInit = false, objects = null, scenes = {}, info = {}, tables = {}, names = {}, nameArgs = {}, comments = true, nameOf = (id) => id, speed = 60, blankLists = [], data = {}, loose = [], asIs = false } = {}) {
     const errors = [];
     const warnings = [];
     const lineOf = (node) => node?.loc?.start?.line ?? 0;
@@ -193,6 +194,12 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
     for (const h of handlers.filter((k) => k.event === 'scene' && info[k.object]?.first && !handlers.some((s) => s.event === 'start' && s.object === k.object))) handlers.splice(handlers.indexOf(h), back1 ? 0 : 1, { ...h, event: 'start', body: structuredClone(h.body) });
     if (empty.length) handlers.unshift({ event: 'start', object: first, node: empty[0][1], body: empty.map(([name, d]) => ({ type: 'ExpressionStatement', loc: d.loc, expression: { type: 'AssignmentExpression', operator: '=', loc: d.loc, left: { type: 'Identifier', name, loc: d.loc }, right: { type: 'Literal', value: '', loc: d.loc } } })) });
 
+    // (effects lie over everything for a moment, and Entry gives a click only to what is in front: they hand it on, extras.mjs)
+    if (through) for (const h of handlers.filter((k) => k.event === 'objectClick' && through.ids.has(k.object) && !/^fx\d+_/.test(k.object))) {
+        const { loc } = h.node;
+        handlers.push({ ...h, handed: true, event: 'msg:' + through.message, body: [{ type: 'IfStatement', loc, test: { type: 'CallExpression', loc, callee: { type: 'Identifier', name: 'touching', loc }, arguments: [{ type: 'Literal', value: 'mouse', raw: "'mouse'", loc }] }, consequent: { type: 'BlockStatement', loc, body: structuredClone(h.body) }, alternate: null }] });
+    }
+
     // ---------------- what the functions do ----------------
     // yields: gives up the frame; risky: may stop the work or change something when it is evaluated
     const calledIn = (node) => { const r = []; visit(node, (n) => { if (n.type === 'CallExpression' && n.callee.type === 'Identifier') r.push(n); }); return r; };
@@ -213,6 +220,7 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
     }
     for (const f of funcs.values()) if (f.value && f.yields) (asIs ? (l, m) => warnings.push({ line: l, message: m }) : note)(lineOf(f.yields), `function ${f.name} gives a value, so it cannot wait in here (for (;;), waitSec, waitUntil, ask, sayFor, glide, soundWait)`);
     const yieldsIn = (body) => !!waitsHere(body) || calledIn(body).some((n) => funcs.get(n.callee.name)?.yields);
+    const later = asIs ? [] : startLater(handlers, { order: objects ?? [], sceneOf: (id) => info[id]?.scene, names: new Set([...globals.keys(), ...lists.keys()]), funcs: new Map([...funcs].map(([n, f]) => [n, f.node.body.body])), waits: yieldsIn }).map(({ node, ...l }) => ({ ...l, line: lineOf(node) }));
     // the objects that ever have clones
     const cloned = new Set();
     for (const n of calledIn(ast.body)) if (n.callee.name === 'cloneOf' && n.arguments[0]?.type === 'Literal') cloned.add(n.arguments[0].value);
@@ -277,7 +285,7 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
     }
 
     // ---------------- block builders ----------------
-    const blockLines = {};
+    const blockLines = {}, ifs = new Set();         // (ifs: the blocks that an "if" of the source became, not those a ?: or Math.min is made into)
     const B = (type, params = [], statements = []) => { const id = newId(); blockLines[id] = curLine; return { id, x: 0, y: 0, type, params, statements, movable: null, deletable: 1, emphasized: false, readOnly: null, copyable: true, assemble: true, extensions: [] }; };
     const num = (v) => B('number', [String(v)]);
     // tessvm reads a work through its own source language, and its decompiler takes a text that is
@@ -326,8 +334,9 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
     // scope: { fn (func record or null), handlerKey, temps }
     let tempCounter = 0;
     function compileBody(stmts, scope) {
-        const out = [];
+        const out = [], line = curLine;
         for (const s of stmts) compileStmt(s, scope, out);
+        curLine = line;         // (what goes round the body stands on its own line)
         return out;
     }
     function localRef(scope, name) {
@@ -348,7 +357,7 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
             if (scope.fn.params.includes(name) && !(scope.shadow && scope.shadow.has(name))) err(node, 'local shadows param ' + name);
             if (blank.has(`${scope.fn.name}:${name}`)) {
                 if (scope.fn.texts.has(name)) return;
-                const g = { id: newId(), init: 0, hidden: true, object: null, shown: name.startsWith('$t') ? `임시글${Number(name.slice(2)) + 1}` : name, at: scope.fn.name };
+                const g = { id: newId(), init: 0, hidden: true, object: null, shown: name.startsWith('$t') ? `임시글${Number(name.slice(2)) + 1}` : name, at: scope.fn.name, line: curLine };
                 globals.set(`${scope.fn.name}$${name}`, g);
                 scope.fn.texts.set(name, g.id);
                 return;
@@ -685,6 +694,7 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
         if (asValue && known.kind === 'c') err(node, `${name}(...) gives no value: write it as a statement of its own`);
         if (!asValue && known.kind !== 'c') err(node, `${name}(...) gives a value: it does nothing as a statement`);
         lint(name, node, scope);
+        if (name === 'scene' && isConstExpr(args[0])) { const at = openedBy(evalConst(args[0]), scope); if (at) return at; }
         switch (name) {
             case 'str': { let acc = A(0); for (let i = 1; i < args.length; i++) acc = B('combine_something', [null, acc, null, A(i), null]); return acc; }
             case 'bool': return expr(args[0], scope, pre);
@@ -782,7 +792,21 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
         if (name === 'costume' && typeof text === 'string' && !/^\d+$/.test(text) && !here.some((o) => o.pictures.includes(text))) warn(node, `costume('${text}'): ${scope.fn ? 'no object has' : `object '${scope.object}' has no`} picture of that name${scope.fn ? '' : ` (${here[0].pictures.join(', ') || 'none'})`}`);
         if ((name === 'sound' || name === 'soundWait') && typeof text === 'string' && !here.some((o) => o.sounds.includes(text))) warn(node, `${name}('${text}'): ${scope.fn ? 'no object has' : `object '${scope.object}' has no`} sound of that name${scope.fn ? '' : ` (${here[0].sounds.join(', ') || 'none'})`} - it stays silent`);
         if (!asIs && !scope.fn && here[0].kind === 'textBox' && /^(effect|addEffect)$/.test(name)) err(node, `${name}(...) in '${scope.object}': a text box has no effects, and Entry stops the whole work here. Large letters as a picture can: sprite('…', { pictures: [pic.text('글', { size: 30 })] }); letters(...) fade by themselves; or show() / hide()`);
-        if (!scope.fn && here[0].kind !== 'textBox' && /^(write|append|textColor|textColorHex)$/.test(name)) warn(node, `${name}(...) in '${scope.object}', which is not a text box: nothing is written`);
+        if (!scope.fn && here[0].kind !== 'textBox' && /^(write|append|textColor|textColorHex)$/.test(name)) warn(node, `${name}(...) in '${scope.object}', which is not a text box: nothing is written. In work.mjs: textBox('${scope.object}', { text: '…', x, y, fontSize: 18, plate: { width: 460 } }) in place of sprite(…)`);
+    }
+    // scene('게임') where the scene may be 게임 already: its first object is asked to open it (see extrasFor)
+    const callers = new Map(), openings = new Map();        // function -> the scenes it runs in; scene to open -> the scenes it is opened from
+    for (const h of handlers) {
+        const here = info[h.object]?.scene, seen = new Set();
+        const go = (node) => { for (const c of calledIn(node)) { const f = funcs.get(c.callee.name); if (f && !seen.has(f.name)) { seen.add(f.name); (callers.get(f.name) ?? callers.set(f.name, new Set()).get(f.name)).add(here); go(f.node.body); } } };
+        go(h.body);
+    }
+    function openedBy(name, scope) {
+        const from = scope.fn ? callers.get(scope.fn.name) ?? new Set() : new Set([info[scope.object]?.scene]);
+        if (!from.has(name) || !opener[name] || scope.fn?.value) return null;
+        const all = openings.get(name) ?? openings.set(name, new Set()).get(name);
+        for (const s of from) all.add(s);
+        return B('message_cast_wait', [messageId(`장면 다시 열기: ${name}`), null]);
     }
     const messages = new Map();
     function messageId(name) { if (!messages.has(name)) messages.set(name, newId()); return messages.get(name); }
@@ -898,15 +922,17 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
     }
     // Entry gives up the frame when it goes into an empty branch: none is ever made
     function ifBlocks(c, yes, no) {
-        if (yes.length && no.length) return [B('if_else', [c, null, null], [yes, no])];
-        if (yes.length) return [B('_if', [c, null], [yes])];
+        const made = (b) => { ifs.add(b.id); return [b]; };
+        if (yes.length && no.length) return made(B('if_else', [c, null, null], [yes, no]));
+        if (yes.length) return made(B('_if', [c, null], [yes]));
         if (!no.length) return [];
         const flip = { EQUAL: 'NOT_EQUAL', NOT_EQUAL: 'EQUAL' };
         const not = c.type === 'boolean_basic_operator' && flip[c.params[1]] ? { ...c, params: [c.params[0], flip[c.params[1]], c.params[2]] } : c.type === 'boolean_not' ? c.params[1] : B('boolean_not', [null, c, null]);
-        return [B('_if', [not, null], [no])];
+        return made(B('_if', [not, null], [no]));
     }
     const isOwn = (parts, p) => parts.length > 1 && parts.includes(p);
-    function cloneBlocks(bs) { return JSON.parse(JSON.stringify(bs), (k, v) => (k === 'comment' ? undefined : k === 'id' && typeof v === 'string' ? newId() : v)); }
+    function cloneBlocks(bs) { return JSON.parse(JSON.stringify(bs), (k, v) => (k === 'comment' ? undefined : k === 'id' && typeof v === 'string' ? again(v) : v)); }
+    function again(id) { const n = newId(); blockLines[n] = blockLines[id]; return n; }
 
     function assign(e, scope) {
         // `A = []` empties a list: the last item off until none is left (Entry has no clear block)
@@ -1058,13 +1084,21 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
         if (h.event === 'start' && info[h.object] && !info[h.object].first) warn(h.node, `on('start', '${h.object}') never runs: the object is in scene '${info[h.object].scene}', which is not the first. Use on('scene', ...)`);
         if (h.event === 'clone' && !cloned.has(h.object)) warn(h.node, `on('clone', '${h.object}') never runs: nothing makes a clone of it`);
         const about = notes.get(curLine);
-        if (about) { hat.comment = memo(about); notes.delete(curLine); }
+        if (about) { hat.comment = memo(about); notes.delete(curLine); } else if (h.handed) hat.comment = memo('이 위에 뜬 글이나 조각을 눌러도 누른 것으로 침');
         const body = compileBody(h.body, scope);
         weigh(body, 1);
         hat.x = 50; hat.y = below[h.object] ?? 30;
         below[h.object] = hat.y + tall([hat, ...body]) + 40;
         (objectScripts[h.object] ||= []).push([hat, ...body]);
     }));
+    for (const [name, from] of openings) for (const s of from) {
+        const id = opener[s], hat = B('when_message_cast', [null, messageId(`장면 다시 열기: ${name}`)]);
+        hat.comment = memo('같은 장면을 다시 열 때는 맨 앞의 오브젝트가 엽니다: 그래야 모든 오브젝트의 코드가 앞에서부터 차례로 시작합니다');
+        hat.x = 50; hat.y = below[id] ?? 30;
+        const body = [B('start_scene', [scenes[name], null])];
+        below[id] = hat.y + tall([hat, ...body]) + 40;
+        (objectScripts[id] ||= []).push([hat, ...body]);
+    }
     // back in the first scene, 'start' does not come again
     const back = calledIn(ast.body).find((n) => (n.callee.name === 'scene' && scenes[n.arguments[0]?.value] === Object.values(scenes)[0]) || n.callee.name === 'prevScene');
     if (back && Object.keys(scenes).length > 1) {
@@ -1096,8 +1130,8 @@ export function compileProgram(sources, { consts: extConsts = {}, funcWeights = 
         array: l.init.map((v, i) => ({ id: `${l.id}_${i}`, data: v })) });
     variables.sort((a, b) => (use.get(b.id) || 0) - (use.get(a.id) || 0));
     return {
-        warnings, hidden: [...labels.values()], passed, texts: [...funcs.values()].filter((f) => f.texts.size).map((f) => f.name), linesOfHidden: [...labels].map(([n, label]) => [label, globals.get(n).line ?? 0]),
-        blockLines, srcLines: src.split(String.fromCharCode(10)),
+        warnings, later, hidden: [...labels.values()], passed, texts: [...funcs.values()].filter((f) => f.texts.size).map((f) => f.name), linesOfHidden: [...labels].map(([n, label]) => [label, globals.get(n).line ?? 0, n]),
+        blockLines, ifs, srcLines: src.split(String.fromCharCode(10)),
         use: (name) => use.get((globals.get(name) || lists.get(name) || {}).id) || 0,
         variables, functions: outFunctions, objectScripts,
         messages: [...messages.entries()].map(([name, id]) => ({ id, name })),

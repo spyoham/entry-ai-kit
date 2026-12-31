@@ -1,5 +1,6 @@
 // 행성: 끌어서 돌려 보는 둥근 3D 물체. 모델을 여러 방향에서 미리 그려 두고(views) 알맞은 그림을 고릅니다.
-import { sprite, textBox, pic, model, views, noise3, mix, sfx } from '../../tools/kit.mjs';
+import { theme, sprite, textBox, pic, model, views, noise3, mix, sfx } from '../../tools/kit.mjs';
+theme('space');
 
 // 땅의 높이: 큰 무늬에 작은 무늬를 더함. 바다는 0.5 아래
 const land = (x, y, z) => noise3(x, y, z, 0.62) * 0.65 + noise3(x + 9, y, z, 0.24) * 0.25 + noise3(x, y + 5, z, 0.09) * 0.1;

@@ -24,7 +24,7 @@ import { readEnt, findAsset } from './runner/ent.js';
 import { loadAssets } from './runner/assets.js';
 import { Renderer } from './runner/render.js';
 import { Overlay, OVERLAY_CSS } from './runner/ui.js';
-import { measureTextBox } from './runner/text.js';
+import { measureTextBox, textBounds } from './runner/text.js';
 import { Eyes } from './eyes.js';
 
 const TYPES = { png: 'image/png', jpg: 'image/jpeg', svg: 'image/svg+xml' };
@@ -32,12 +32,14 @@ const AUTO = [5, 60, 180, 420, 900];        // when the test takes no pictures i
 const MOST = 9;
 
 // record: { shot, every, count }: from the shot of that name on a picture every so many frames, laid in #frames (tools/thumb.mjs)
-window.runTest = async ({ test, frames, seed, all, quiet, tessvm, plays, names, added = [], record = null }) => {
+window.runTest = async ({ test, frames, seed, all, quiet, tessvm, plays, names, watch = null, added = [], record = null }) => {
     const style = document.createElement('style');
     style.textContent = OVERLAY_CSS;
     document.head.append(style);
     const { project, files } = await readEnt(new Uint8Array(await (await fetch('/work.ent')).arrayBuffer()));
-    const run = new Run(project, { seed, tessvm, start: false, names, plays, searching: false, host: { measureText: measureTextBox } });
+    const run = new Run(project, { seed, tessvm, start: false, names, watch, plays, searching: false, host: { measureText: measureTextBox } });
+    run.bounds = textBounds;
+    run.tell = { all, quiet, added };
     const vm = run.vm;
     await loadAssets(vm.model, async (asset, kind) => {
         const hit = kind === 'image' && findAsset(files, asset, kind);
@@ -60,7 +62,9 @@ window.runTest = async ({ test, frames, seed, all, quiet, tessvm, plays, names, 
         if (!(w > 0 && h > 0) || w * h > L.length) { vm.screen = { w: 0, h: 0, pixels: null, canvas: null, version: ++version }; return; }
         vm.screen = { w, h, pixels: Uint32Array.from({ length: w * h }, (_, i) => 0xff000000 + (Number(L[i]) & 0xffffff)), canvas: null, version: ++version };
     };
-    const take = (name) => {
+    // (the veil out of which a new scene comes is not in the pictures)
+    const unveiled = (f) => { const on = vm.targets.filter((t) => /^veil\d+_$/.test(t.id) && t.entity.visible); for (const t of on) t.entity.visible = false; try { return f(); } finally { for (const t of on) t.entity.visible = true; } };
+    const take = (name) => unveiled(() => {
         run.look(name);
         screen();
         const image = renderer.snapshot();
@@ -69,10 +73,10 @@ window.runTest = async ({ test, frames, seed, all, quiet, tessvm, plays, names, 
         shots.push({ name, frame: run.frame, image, over: overlay.root.cloneNode(true) });
         eyes.look(name, (id) => !added.includes(id), overlay.covers);
         overlay.hideAsk();
-    };
+    });
     const kept = [];
     let since = -1;
-    const keep = () => { screen(); if (vm.askToken) overlay.showAsk(false); overlay.update(); kept.push({ image: renderer.snapshot(), over: overlay.root.cloneNode(true) }); overlay.hideAsk(); };
+    const keep = () => unveiled(() => { screen(); if (vm.askToken) overlay.showAsk(false); overlay.update(); kept.push({ image: renderer.snapshot(), over: overlay.root.cloneNode(true) }); overlay.hideAsk(); });
     run.onShot = (name) => { if (record && since < 0 && name === record.shot) { since = 0; keep(); } if (shots.length < MOST) take(name); };
     let testError = null;
     let module = null;
@@ -113,7 +117,7 @@ window.runTest = async ({ test, frames, seed, all, quiet, tessvm, plays, names, 
         sheet.append(figure);
         await img.decode();
     }));
-    return { shots: shots.length, summary: run.summary({ all, quiet, added }), unknown: [...new Set(vm.unknown.map(([t]) => t))], errors: run.errors, failed: run.failed, missing: run.missing, hints: [...run.hints, ...eyes.hints], testError, ran: run.ran, all: run.costOf.map((c) => c.name) };
+    return { shots: shots.length, summary: run.summary({ all, quiet, added }), unknown: [...new Set(vm.unknown.map(([t]) => t))], errors: run.errors, failed: run.failed, missing: run.missing, lively: run.lively?.told, hints: [...run.hints, ...eyes.hints], testError, ran: run.ran, all: run.costOf.map((c) => c.name), entered: run.entered };
 };
 </script>
 </body>

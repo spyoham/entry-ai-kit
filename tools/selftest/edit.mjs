@@ -34,6 +34,7 @@ export function checkEdit() {
     tells('비슷한 곳', change('main.js', 'let a = 2;', 'let a = 3;'), /비슷한 곳[\s\S]*let a = 1;/);
     tells('없는 파일', change('no.js', 'x', 'y'), /없는 파일/);
     tells('폴더 밖', change('../out.js', '', 'y'), /폴더 밖/);
+    is('가운데의 >>>>>>> 를 빠뜨려도', run('<<<<<<< main.js\nlet a = 1;   // 하나\n=======\nlet a = 5;\n<<<<<<< main.js\n        a += 1;\n=======\n        a += 2;\n>>>>>>>\n').get('main.js'), before.replace('let a = 1;   // 하나', 'let a = 5;').replace('a += 1;', 'a += 2;'));
     tells('끝나지 않음', '<<<<<<< main.js\nlet a = 1;\n=======\nlet a = 2;\n', /끝나지 않았/);
     is('파일은 아직 그대로', fs.readFileSync(path.join(dir, 'main.js'), 'utf8'), before);
     fs.rmSync(dir, { recursive: true, force: true });

@@ -1,7 +1,7 @@
 // How long a frame takes in the real Entry, guessed from here. Entry interprets its blocks one by one, so the
 // time is about the sum over the blocks that ran; what one block costs was measured in Entry itself.
 // A copy of the project gets counters, one for every function and script: every row of blocks adds what it
-// costs when it is entered.
+// costs when it is entered. What stands inside an "if" has a counter of its own: it tells whether it was ever entered.
 // Part of the Entry AI kit. Made by spyoham.
 
 import { KEYS } from './builtins.mjs';
@@ -27,10 +27,13 @@ const DEFAULT_STATEMENT = 2;
 
 const parsed = (x) => (typeof x === 'string' ? JSON.parse(x) : x);
 
-/** -> { project: a copy that counts, in tenths of a microsecond, into variables COUNTER + n; names: whose they are } */
+/**
+ * -> { project: a copy that counts, in tenths of a microsecond, into variables COUNTER + n; names: whose they are;
+ *      forks: the insides of ifs, counted into COUNTER + 'f' + n: { at: the if, block: the first one in it, owner: which name, up: the fork around it or -1 } }
+ */
 export function withCounter(project) {
-    const names = [];
-    let id = null;
+    const names = [], forks = [];
+    let id = null, within = -1;
     const count = (name) => { let i = names.indexOf(name); if (i < 0) i = names.push(name) - 1; id = 'cost' + i; };
     const p = { ...project };
     const messages = new Map((project.messages ?? []).map((m) => [m.id, m.name]));
@@ -40,23 +43,32 @@ export function withCounter(project) {
         const own = /^func_/.test(b.type) ? CALL : /^(string|boolean)Param_/.test(b.type) ? 0.45 : VALUE[b.type];
         return (typeof own === 'object' ? own[b.params[1]] : own ?? DEFAULT_VALUE) + (b.params ?? []).reduce((s, x) => s + value(x), 0);
     };
-    const inner = (list, more) => (list.length ? row(list, more) : list);
-    /** more: what a round of the loop costs besides its body */
-    function row(list, more = 0) {
+    const inner = (list, more, fork) => {
+        if (!list.length) return list;
+        if (!fork) return row(list, more);
+        const up = within;
+        within = forks.push({ at: fork, block: list[0].id, owner: Number(id.slice(4)), up }) - 1;
+        const out = row(list, more, 'fork' + within);
+        within = up;
+        return out;
+    };
+    /** more: what a round of the loop costs besides its body. into: the counter, when it is not that of the whole script */
+    function row(list, more = 0, into = id) {
         let cost = more;
         const out = list.map((b) => {
             const params = (b.params ?? []).reduce((s, x) => s + value(x), 0);
-            const loop = /^repeat_/.test(b.type);
+            const loop = /^repeat_/.test(b.type), fork = b.type === '_if' || b.type === 'if_else' ? b.id : null;
             cost += (/^func_/.test(b.type) ? CALL : STATEMENT[b.type] ?? DEFAULT_STATEMENT) + params;
-            return b.statements?.length ? { ...b, statements: b.statements.map((s) => inner(s, loop ? 1.2 + params : 0)) } : b;
+            return b.statements?.length ? { ...b, statements: b.statements.map((s) => inner(s, loop ? 1.2 + params : 0, fork)) } : b;
         });
-        return [{ id: 'c', x: 0, y: 0, type: 'change_variable', params: [id, { id: 'n', x: 0, y: 0, type: 'number', params: [String(Math.round(cost * 10))], statements: [] }, null], statements: [] }, ...out];
+        return [{ id: 'c', x: 0, y: 0, type: 'change_variable', params: [into, { id: 'n', x: 0, y: 0, type: 'number', params: [String(Math.round(cost * 10))], statements: [] }, null], statements: [] }, ...out];
     }
     const thread = (t) => (t.length > 1 && /^when_|^mouse_|_start$/.test(t[0].type) ? [t[0], ...row(t.slice(1))] : t);
     p.objects = project.objects.map((o) => ({ ...o, script: JSON.stringify(parsed(o.script).map((t) => { count(`on(${eventOf(t[0])}, '${o.id}')`); return thread(t); })) }));
     p.functions = project.functions.map((f) => (count(nameOf(f)), { ...f, content: JSON.stringify(parsed(f.content).map((t) => t.map((b) => (/^function_create/.test(b.type) && b.statements?.[0]?.length ? { ...b, statements: [row(b.statements[0]), ...b.statements.slice(1)] } : b)))) }));
-    p.variables = [...project.variables, ...names.map((_, i) => ({ name: COUNTER + i, id: 'cost' + i, value: '0', variableType: 'variable', visible: false, isCloud: false, isRealTime: false, object: null, x: 0, y: 0 }))];
-    return { project: p, names };
+    const counter = (name, id) => ({ name, id, value: '0', variableType: 'variable', visible: false, isCloud: false, isRealTime: false, object: null, x: 0, y: 0 });
+    p.variables = [...project.variables, ...names.map((_, i) => counter(COUNTER + i, 'cost' + i)), ...forks.map((_, i) => counter(COUNTER + 'f' + i, 'fork' + i))];
+    return { project: p, names, forks };
 }
 const NAMES = new Map(Object.entries(KEYS).map(([k, v]) => [v, k]));
 const EVENTS = { when_run_button_click: "'start'", when_scene_start: "'scene'", when_clone_start: "'clone'", mouse_clicked: "'click'", mouse_click_cancled: "'clickEnd'", when_object_click: "'objectClick'", when_object_click_canceled: "'objectClickEnd'" };

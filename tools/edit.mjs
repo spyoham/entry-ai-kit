@@ -26,7 +26,7 @@ export function readChanges(text) {
     text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').split('\n').forEach((l, i) => {
         const head = l.match(/^<{5,}\s*(.*?)\s*$/);
         if (head && (!part || part.on === 'now')) {
-            if (part) wrong.push(`${part.line}째 줄의 <<<<<<< 가 >>>>>>> 로 끝나지 않았습니다`);
+            if (part) out.push(part);           // (its >>>>>>> was forgotten: it ends where the next one begins)
             last = head[1] || last;
             if (!last) wrong.push(`${i + 1}째 줄: <<<<<<< 뒤에 파일 이름을 적습니다`);
             part = { file: last, old: [], now: [], on: 'old', line: i + 1 };

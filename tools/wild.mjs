@@ -30,7 +30,7 @@ export function listens(project) {
 }
 
 /** One play. -> { run, frames, last: what was done last, slow: ms a frame took at its worst } */
-export function play(project, { seed, seconds, tessvm, trace = false, heard, names, run = new Run(project, { seed, tessvm, trace, names }), last = [], until = () => false }) {
+export function play(project, { seed, seconds, tessvm, trace = false, heard, names, watch, run = new Run(project, { seed, tessvm, trace, names, watch }), last = [], until = () => false }) {
     const { vm } = run;
     let s = (seed * 7919 + 13) >>> 0;
     const random = () => { s = (Math.imul(s, 1103515245) + 12345) >>> 0; return ((s >>> 8) & 0xffffff) / 16777216; };
@@ -67,19 +67,21 @@ export function play(project, { seed, seconds, tessvm, trace = false, heard, nam
 }
 
 /**
- * Plays a work again and again for a few seconds of computing. -> { plays, seconds, problems: [text], hints: [text], ran: Set of what ran }
+ * Plays a work again and again for a few seconds of computing. -> { plays, seconds, problems: [text], hints: [text], ran: Set of what ran, entered: Set of the ifs whose inside ran }
  * built: what buildWork gives; load(): the project afresh
  */
 export async function wild(built, load, { plays = 5, seconds = 40, patience = 5000 } = {}) {
     const project = await load(), heard = listens(project), tessvm = !!built.work.options?.tessvm;
-    const problems = [], hints = [], told = new Set(), ran = new Set();
+    const problems = [], hints = [], told = new Set(), ran = new Set(), entered = new Set(), lively = [];
     const began = performance.now();
     let done = 0;
     for (let seed = 1; seed <= plays && (seed === 1 || performance.now() - began < patience); seed++) {
-        const o = { seed, seconds, tessvm, heard, names: built.names };
+        const o = { seed, seconds, tessvm, heard, names: built.names, watch: built.watch };
         const { run } = play(project, o);
         done++;
         for (const n of run.ran) ran.add(n);
+        for (const n of run.entered) entered.add(n);
+        lively.push(run.lively?.told);
         if (run.vm.errors.length && !told.has(run.errors[0])) {
             told.add(run.errors[0]);
             const again = play(project, { ...o, trace: true });          // slower, but it knows the line
@@ -90,7 +92,8 @@ export async function wild(built, load, { plays = 5, seconds = 40, patience = 50
         for (const [type] of run.vm.unknown) if (!told.has(type) && !SHAPES[type]?.group) { told.add(type); problems.push(`모르는 블록 ${type}`); }
         const costs = run.costs.slice().sort((a, b) => a - b), usual = costs[Math.floor(costs.length * 0.9)] ?? 0, limit = 1000 / run.vm.fps;
         if (usual > limit * 1.2 && !told.has('slow') && !run.forFaster) { told.add('slow'); hints.push(`마구 눌러 볼 때 느려짐: 한 프레임에 ${Math.round(usual)} ms (한도 ${Math.round(limit)} ms), 많이 쓰는 곳: ${run.costOf.slice().sort((a, b) => b.ms - a.ms).slice(0, 3).map((c) => c.name).join(', ')}`); }
+        for (const h of run.stale) if (!told.has(h)) { told.add(h); hints.push(h); }
         for (const id of run.vm.tooManyClones ?? []) if (!told.has('clones ' + id)) { told.add('clones ' + id); hints.push(`마구 눌러 볼 때 오브젝트 ${id}의 복제본이 360개를 넘음`); }
     }
-    return { plays: done, seconds, problems, hints, ran };
+    return { plays: done, seconds, problems, hints, ran, entered, lively };
 }

@@ -1,43 +1,101 @@
-// Drawings that are ready to use, all in one style: buttons, panels, titles, people, backgrounds.
+// Drawings that are ready to use, all in one style: buttons, panels, titles, people. (Backgrounds: scenery.mjs, things: things.mjs)
 // They are SVG texts (tools/svg.mjs draws them). Part of the Entry AI kit. Made by spyoham.
-import { colour, mix } from './colour.mjs';
-import { svgPicture, css, safe } from './svg.mjs';
+import { mix } from './colour.mjs';
+import { svgPicture, css, safe, inlay } from './svg.mjs';
+import { wide } from './lines.mjs';
+import { look, bright, ink } from './theme.mjs';
+export { bright, ink };
 
-const dark = (c, t = 0.3) => css(mix(c, '#101020', t)), light = (c, t = 0.3) => css(mix(c, '#ffffff', t));
-/** how bright a colour looks, 0..1 */
-export const bright = (c) => { const [r, g, b] = colour(c); return (r * 0.299 + g * 0.587 + b * 0.114) / 255; };
-/** white or dark, whichever is read better on c */
-export const ink = (c) => (bright(c) > 0.62 ? '#22263a' : '#ffffff');
+export const dark = (c, t = 0.3) => css(mix(c, '#101020', t)), light = (c, t = 0.3) => css(mix(c, '#ffffff', t));
 const round = (v) => Math.round(v * 10) / 10;
 
 /* ------------------------------------------------------------ buttons, panels, titles --- */
 
+// The styles of the themes: the outline of a thing w x h at (x, y), and what is drawn on it.
+const cut = (x, y, w, h, k) => `M${x + k} ${y} H${x + w - k} L${x + w} ${y + k} V${y + h - k} L${x + w - k} ${y + h} H${x + k} L${x} ${y + h - k} V${y + k} z`;
+const steps = (x, y, w, h, k) => `M${x + 2 * k} ${y} H${x + w - 2 * k} v${k} h${k} v${k} h${k} V${y + h - 2 * k} h${-k} v${k} h${-k} v${k} H${x + 2 * k} v${-k} h${-k} v${-k} h${-k} V${y + 2 * k} h${k} v${-k} h${k} z`;
+const box = (x, y, w, h, r) => { r = Math.min(r, w / 2, h / 2); return `M${x + r} ${y} H${x + w - r} a${r} ${r} 0 0 1 ${r} ${r} V${y + h - r} a${r} ${r} 0 0 1 ${-r} ${r} H${x + r} a${r} ${r} 0 0 1 ${-r} ${-r} V${y + r} a${r} ${r} 0 0 1 ${r} ${-r} z`; };
+/** the corners a style has when nothing else is asked for */
+const corner = (style, h) => ({ bubble: Math.min(h / 2, 24), wood: 5, neon: 7, flat: Math.min(9, h * 0.26), paper: 4 }[style] ?? Math.min(12, h * 0.32));
+const outline = (style, x, y, w, h, r) => (style === 'stone' ? cut(x, y, w, h, Math.min(9, h * 0.24)) : style === 'pixel' ? steps(x, y, w, h, Math.min(3, h * 0.1)) : box(x, y, w, h, r));
+/** the grain and the nails of a plank */
+function plank(x, y, w, h, c) {
+    const line = dark(c, 0.42), n = Math.max(2, Math.round(h / 13));
+    return `${Array.from({ length: n }, (_, i) => { const at = round(y + ((i + 0.6) * h) / n), a = round(w * (0.2 + 0.17 * (i % 3))); return `<path d="M${x + 7} ${at} q${a / 2} ${i % 2 ? 3 : -3} ${a} 0 t${round((w - 14 - a) * 0.6)} 0" fill="none" stroke="${line}" stroke-width="1.1" opacity=".38"/>`; }).join('')}
+${h > 24 && w > 50 ? [[x + 7, y + h / 2], [x + w - 7, y + h / 2]].map(([a, b]) => `<circle cx="${a}" cy="${b}" r="2" fill="${dark(c, 0.55)}"/><circle cx="${a - 0.5}" cy="${b - 0.6}" r=".7" fill="#fff" opacity=".6"/>`).join('') : ''}`;
+}
+
+/** the colour of the letters on a button */
+export const onButton = (color = look().main, style = look().style) => (style === 'neon' ? '#ffffff' : style === 'paper' ? '#2b3048' : ink(color));
 /** The three pictures of a button: as it is, with the mouse on it, pressed. */
-export function buttonPictures(text, { width = 130, height = 40, color = '#4f80ff', textColor = ink(color), fontSize = Math.round(height * 0.45), radius = Math.min(12, height * 0.32), chosen = false, name: after = '' } = {}) {
-    const face = (name, c, down, ring) => svgPicture(width, height, `
-<rect x="1" y="4" width="${width - 2}" height="${height - 5}" rx="${radius}" fill="${dark(color, 0.45)}"/>
-<g transform="translate(0 ${down})"><rect x="1" y="1" width="${width - 2}" height="${height - 6}" rx="${radius}" fill="${css(c)}"/><rect x="1" y="1" width="${width - 2}" height="${height - 6}" rx="${radius}" fill="url(#top)"/>
-${ring ? `<rect x="1.8" y="1.8" width="${width - 3.6}" height="${height - 7.6}" rx="${radius - 1}" fill="none" stroke="#1d2233" stroke-width="3.6"/><rect x="2" y="2" width="${width - 4}" height="${height - 8}" rx="${radius - 1}" fill="none" stroke="#fff" stroke-width="2.6"/>` : `<rect x="2" y="2" width="${width - 4}" height="${height - 8}" rx="${radius - 1}" fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="1.4"/>`}
-<text x="${width / 2}" y="${round(1 + (height - 6) / 2 + fontSize * 0.36)}" font-size="${fontSize}" font-weight="800" text-anchor="middle" fill="${css(textColor)}" data-fit="${width - 16}">${safe(text)}</text></g>`, { name: name + after });
-    return [face('보통', color, 0), face('올림', mix(color, '#ffffff', 0.18), 0), face('누름', mix(color, '#101020', 0.12), 3), ...(chosen ? [face('고름', mix(color, '#ffffff', 0.1), 1, true)] : [])];
+export function buttonPictures(text, { width = 130, height = 40, color = look().main, style = look().style, textColor, fontSize = Math.round(height * 0.45), radius = corner(style, height), chosen = false, name: after = '' } = {}) {
+    const w = width, h = height - 6;
+    const words = (fill, x = 0, y = 0) => `<text x="${width / 2 + x}" y="${round(1 + (height - 6) / 2 + fontSize * 0.36 + y)}" font-size="${fontSize}" font-weight="800" text-anchor="middle" fill="${css(fill)}" data-fit="${width - 16}">${safe(text)}</text>`;
+    const shape = (x, y, a, b, r = radius) => outline(style, x, y, a, b, r);
+    const marked = `<path d="${shape(1.8, 1.8, w - 3.6, h - 1.6)}" fill="none" stroke="#1d2233" stroke-width="3.6"/><path d="${shape(2, 2, w - 4, h - 2, radius - 1)}" fill="none" stroke="#fff" stroke-width="2.6"/>`;
+    // c: the colour now · down: how far it is pressed · ring: it is the chosen one · state 0 1 2: as it is, lit, pressed
+    const made = {
+        neon: (c, down, ring, state) => `<g transform="translate(0 ${down / 2})"><path d="${shape(5, 4, w - 10, h - 4)}" fill="${css(mix(color, '#0b0b18', ring ? 0.3 : [0.86, 0.62, 0.4][state]))}" stroke="${css(c)}" stroke-width="2.4" filter="url(#glow)"/>
+${ring ? `<path d="${shape(8.5, 7.5, w - 17, h - 11, radius - 2)}" fill="none" stroke="#fff" stroke-width="1.4"/>` : ''}${words(textColor ?? (ring || state ? '#ffffff' : light(color, 0.55)), 0, 1)}</g>`,
+        paper: (c, down, ring, state) => { const face = css(mix(color, '#ffffff', ring ? 0.35 : [0.8, 0.62, 0.55][state])), push = state === 2 ? 2.5 : 0; return `<path d="${shape(5, 5, w - 7, h - 1)}" fill="#22263a" opacity=".28"/>
+<g transform="translate(${push} ${push})"><path d="${shape(2, 2, w - 7, h - 2)}" fill="${face}"/><g fill="none" stroke="#2b3048"><path d="${shape(2, 2, w - 7, h - 2)}" stroke-width="${ring ? 3 : 1.9}" transform="rotate(-.35 ${w / 2} ${h / 2})"/><path d="${shape(2.6, 2.4, w - 8, h - 3)}" stroke-width="1" opacity=".7" transform="rotate(.4 ${w / 2} ${h / 2})"/></g>${words(textColor ?? '#2b3048', -1.5, 0.5)}</g>`; },
+        pixel: (c, down, ring) => `<path d="${shape(1, 1, w - 2, h + 3)}" fill="#14142b"/><g transform="translate(0 ${down ? 2 : 0})"><path d="${steps(4, 4, w - 8, h - 5, 2)}" fill="${css(c)}"/><rect x="8" y="4" width="${w - 16}" height="2.6" fill="#fff" opacity=".5"/><rect x="8" y="${h - 4}" width="${w - 16}" height="3" fill="#000" opacity=".28"/>
+${ring ? `<path d="${steps(4.5, 4.5, w - 9, h - 6, 2)}" fill="none" stroke="#fff" stroke-width="2.6"/>` : ''}${words(textColor ?? ink(color))}</g>`,
+        wood: (c, down, ring) => `<path d="${shape(1, 4, w - 2, h + 1)}" fill="${dark(color, 0.6)}"/><g transform="translate(0 ${down})"><path d="${shape(1.2, 1.2, w - 2.4, h - 0.4)}" fill="${css(c)}" stroke="${dark(color, 0.55)}" stroke-width="2"/>${plank(1, 1, w - 2, h, color)}<path d="M6 3.4 H${w - 6}" stroke="#fff" stroke-width="1.6" opacity=".35"/>${ring ? marked : ''}${words(textColor ?? ink(color))}</g>`,
+        stone: (c, down, ring) => `<path d="${shape(1, 4, w - 2, h + 1)}" fill="${dark(color, 0.65)}"/><g transform="translate(0 ${down})"><path d="${shape(1, 1, w - 2, h)}" fill="${css(c)}"/><path d="${shape(1, 1, w - 2, h)}" fill="url(#top)" opacity=".8"/><path d="${shape(3.6, 3.6, w - 7.2, h - 5.2)}" fill="none" stroke="${css(look().accent)}" stroke-width="1.5" opacity=".85"/><path d="${shape(1.2, 1.2, w - 2.4, h - 0.4)}" fill="none" stroke="${dark(color, 0.6)}" stroke-width="1.8"/>${ring ? marked : ''}${words(textColor ?? ink(color))}</g>`,
+        flat: (c, down, ring) => `<path d="${shape(1, 3, w - 2, h + 1)}" fill="${dark(color, 0.32)}"/><g transform="translate(0 ${down ? 2 : 0})"><path d="${shape(1, 1, w - 2, h)}" fill="${css(c)}"/>${ring ? marked : ''}${words(textColor ?? ink(color))}</g>`,
+        bubble: (c, down, ring) => `<path d="${shape(1, 4, w - 2, h + 1)}" fill="${dark(color, 0.4)}"/><g transform="translate(0 ${down})"><path d="${shape(1, 1, w - 2, h)}" fill="${css(c)}"/><path d="${shape(1, 1, w - 2, h)}" fill="url(#top)" opacity=".7"/><path d="${box(9, 4, w - 18, h * 0.36, h * 0.18)}" fill="#fff" opacity=".38"/>${ring ? marked : `<path d="${shape(2.2, 2.2, w - 4.4, h - 2.4, radius - 1)}" fill="none" stroke="#fff" stroke-width="2" opacity=".75"/>`}${words(textColor ?? ink(color))}</g>`,
+        gloss: (c, down, ring) => `<path d="${shape(1, 4, w - 2, h + 1)}" fill="${dark(color, 0.45)}"/><g transform="translate(0 ${down})"><path d="${shape(1, 1, w - 2, h)}" fill="${css(c)}"/><path d="${shape(1, 1, w - 2, h)}" fill="url(#top)"/>${ring ? marked : `<path d="${shape(2, 2, w - 4, h - 2, radius - 1)}" fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="1.4"/>`}${words(textColor ?? ink(color))}</g>`,
+    }[style];
+    const face = (name, c, down, state, ring) => svgPicture(width, height, made(c, down, ring, state), { name: name + after });
+    return [face('보통', color, 0, 0), face('올림', mix(color, '#ffffff', 0.18), 0, 1), face('누름', mix(color, '#101020', 0.12), 3, 2), ...(chosen ? [face('고름', mix(color, '#ffffff', 0.1), 1, 0, true)] : [])];
 }
 
-/** A rounded plate with a soft shadow, for texts to stand on. title: a band with this text along the top */
-export function panel(w, h, { color = '#ffffff', border = mix(color, bright(color) > 0.5 ? '#101020' : '#ffffff', 0.18), radius = 12, title = '', titleColor = '#4f80ff', name = title ? 'panel_title' : 'panel' } = {}) {
-    const band = title ? Math.min(34, h * 0.3) : 0;
-    return svgPicture(w, h, `<g filter="url(#shadow)"><rect x="4" y="2" width="${w - 8}" height="${h - 9}" rx="${radius}" fill="${css(color)}"/></g>
-${title ? `<path d="M4 ${2 + band} V${2 + radius} a${radius} ${radius} 0 0 1 ${radius} ${-radius} H${w - 4 - radius} a${radius} ${radius} 0 0 1 ${radius} ${radius} V${2 + band} z" fill="${css(titleColor)}"/>
-<text x="${w / 2}" y="${round(2 + band / 2 + band * 0.18)}" font-size="${round(band * 0.52)}" font-weight="800" text-anchor="middle" fill="${ink(titleColor)}" data-fit="${w - 30}">${safe(title)}</text>` : ''}
-<rect x="4" y="2" width="${w - 8}" height="${h - 9}" rx="${radius}" fill="none" stroke="${css(border)}" stroke-width="2"/>`, { name });
+/** what a plate w x h looks like in the style of the theme (a piece of SVG). title: a band with this text along the top */
+export function plateSvg(w, h, { color = look().panel, border = null, radius = null, title = '', titleColor = look().main, style = look().style, tape = true, high = null } = {}) {
+    const small = h < 52, r = radius ?? (small ? Math.min(corner(style, h), 12) : { bubble: 20, wood: 8, neon: 10, flat: 12, paper: 5 }[style] ?? 12), band = title ? high ?? Math.min(34, h * 0.3) : 0;
+    const x = 4, y = 2, a = w - 8, b = h - 9, shape = (d = 0) => outline(style, x + d, y + d, a - 2 * d, b - 2 * d, Math.max(2, r - d)), edge = border ?? mix(color, bright(color) > 0.5 ? '#101020' : '#ffffff', 0.2), clip = `c${Math.round(w)}${Math.round(h)}`;
+    const top = title ? `<clipPath id="${clip}"><path d="${shape(style === 'wood' && !small ? 6 : 0)}"/></clipPath><g clip-path="url(#${clip})"><rect x="${x}" y="${y}" width="${a}" height="${band}" fill="${css(titleColor)}"/><rect x="${x}" y="${y + band - 2}" width="${a}" height="2" fill="#000" opacity=".18"/></g>
+<text x="${w / 2}" y="${round(y + band / 2 + band * 0.18 + (style === 'wood' ? 2 : 0))}" font-size="${round(band * 0.52)}" font-weight="800" text-anchor="middle" fill="${ink(titleColor)}" data-fit="${w - 30}">${safe(title)}</text>` : '';
+    const plain = `<g filter="url(#shadow)"><path d="${shape()}" fill="${css(color)}"/></g>`;
+    if (style === 'neon') return `<path d="${shape(2)}" fill="${css(mix(color, color, 1))}" stroke="${css(border ?? look().main)}" stroke-width="${small ? 1.6 : 2.2}" filter="url(#glow)"/>${top}`;
+    if (style === 'paper') return `<path d="${outline(style, x + 3, y + 3, a, b, r)}" fill="#22263a" opacity=".24"/><path d="${shape()}" fill="${css(color)}"/>${top}<g fill="none" stroke="${css(border ?? (bright(color) > 0.5 ? '#2b3048' : '#ffffff'))}"><path d="${shape()}" stroke-width="2" transform="rotate(-.2 ${w / 2} ${h / 2})"/><path d="${shape(0.7)}" stroke-width="1" opacity=".6" transform="rotate(.25 ${w / 2} ${h / 2})"/></g>${small || title || !tape ? '' : `<path d="M${w / 2 - 26} -1 l52 3 l-1 11 l-52 -3 z" fill="#ffe28a" opacity=".85"/>`}`;
+    if (style === 'pixel') return `<path d="${steps(x, y + 3, a, b, 3)}" fill="#000" opacity=".3"/><path d="${steps(x, y, a, b, 3)}" fill="#14142b"/><path d="${steps(x + 3, y + 3, a - 6, b - 6, small ? 1.5 : 3)}" fill="${css(color)}"/>${title ? `<rect x="${x + 6}" y="${y + 6}" width="${a - 12}" height="${band - 4}" fill="${css(titleColor)}"/>${top.replace(/^.*\n/s, '')}` : ''}${small ? '' : `<path d="${steps(x + 5.5, y + 5.5, a - 11, b - 11, 3)}" fill="none" stroke="${css(border ?? titleColor)}" stroke-width="2" opacity="${title ? 0 : 0.8}"/>`}`;
+    if (style === 'wood') { const frame = small ? color : look().main; return `<g filter="url(#shadow)"><path d="${shape()}" fill="${css(small ? color : mix(frame, '#3a1d08', 0.25))}"/></g>${plank(x, y, a, b, small ? color : frame)}${small ? '' : `<path d="${shape(6)}" fill="${css(color)}"/>`}${top}${small ? '' : `<path d="${shape(6)}" fill="none" stroke="#000" stroke-width="1.6" opacity=".3"/>`}<path d="${shape()}" fill="none" stroke="${dark(small ? color : frame, small ? 0.4 : 0.6)}" stroke-width="2"/>`; }
+    if (style === 'stone' && small) return `${plain}<path d="${shape(0.4)}" fill="none" stroke="${css(border ?? look().accent)}" stroke-width="1.5" opacity=".85"/>`;
+    if (style === 'stone') return `${plain}${top}<path d="${shape(4.5)}" fill="none" stroke="${css(border ?? look().accent)}" stroke-width="1.4" opacity="${title ? 0.55 : 0.8}"/><path d="${shape()}" fill="none" stroke="${css(mix(color, '#101020', 0.62))}" stroke-width="2.2"/>`;
+    if (style === 'bubble') return `${plain}${top}<path d="${shape(1)}" fill="none" stroke="${css(border ?? (small ? '#ffffff' : mix(look().main, '#ffffff', 0.35)))}" stroke-width="${small ? 1.8 : 3.4}" opacity="${small ? 0.7 : 1}"/>`;
+    return `${plain}${top}<path d="${shape()}" fill="none" stroke="${css(edge)}" stroke-width="${style === 'flat' ? 1.4 : 2}"/>`;
+}
+/** A plate with a soft shadow, for texts to stand on. title: a band with this text along the top */
+export const panel = (w, h, { name, ...options } = {}) => svgPicture(w, h, plateSvg(w, h, options), { name: name ?? (options.title ? 'panel_title' : 'panel') });
+
+/**
+ * A speech bubble with a picture (pic.thing('apple', { size: 40 })) or a short text in it: what someone wants or thinks. Its tail points to the lower left
+ * (tail: 'right', 'down', 'none'). costume finds it by the name of the picture inside. { color, border, fontSize, name }
+ */
+export function bubble(inside, { color = '#ffffff', border = null, tail = 'left', fontSize = 16, textColor, name } = {}) {
+    const text = typeof inside === 'string' || typeof inside === 'number' ? String(inside) : null, rows = text?.split('\n');
+    if (text === null && !(inside?.svg && inside.fit === null)) throw new Error("pic.bubble(그림이나 글): pic.thing pic.animal pic.person pic.svg 가 준 그림이나 '글' 을 넣습니다");
+    const a = text === null ? inside.w : wide(text, fontSize), b = text === null ? inside.h : rows.length * fontSize * 1.25, w = Math.ceil(a) + 26, h = Math.ceil(b) + 20, foot = tail === 'none' ? 0 : 13;
+    const W = w + 8, H = h + foot + 8, edge = css(border ?? mix(color, '#101020', bright(color) > 0.5 ? 0.62 : 0.3)), y = 3 + h, x = { left: 4 + w * 0.26, right: 4 + w * 0.74, down: 4 + w / 2 }[tail] ?? 0, tip = { left: -11, right: 11, down: 0 }[tail] ?? 0;
+    const round_ = box(4, 3, w, h, Math.min(20, h * 0.42)), point = foot ? `M${round(x - 8)} ${y - 1.4} L${round(x + tip)} ${y + foot} L${round(x + 8)} ${y - 1.4}` : '';
+    return svgPicture(W, H, `<g filter="url(#shadow)"><path d="${round_}" fill="${css(color)}" stroke="${edge}" stroke-width="2.2"/>${foot ? `<path d="${point} z" fill="${css(color)}"/><path d="${point}" fill="none" stroke="${edge}" stroke-width="2.2"/>` : ''}</g>
+${text === null ? inlay(inside, 4 + (w - a) / 2, 3 + (h - b) / 2, a, b) : rows.map((t, i) => `<text x="${W / 2}" y="${round(3 + h / 2 + (i - (rows.length - 1) / 2) * fontSize * 1.25 + fontSize * 0.36)}" font-size="${fontSize}" font-weight="700" text-anchor="middle" fill="${css(textColor ?? ink(color))}">${safe(t)}</text>`).join('')}`, { name: name ?? (text === null ? inside.name : text.replace(/\s+/g, ' ').slice(0, 20)) });
 }
 
-/** Large letters as a picture: a title, a word that jumps, a sign. \n makes lines. gradient: [upper colour, lower colour] */
-export function textPicture(text, { size = 40, color = '#ffffff', gradient = null, outline = '#22263a', outlineWidth = size * 0.16, shadow = true, bold = true, name = String(text).replace(/\s+/g, ' ').slice(0, 20) } = {}) {
-    const lines = String(text).split('\n').map((l, i) => `<tspan x="0" y="${round(i * size * 1.2)}">${safe(l) || ' '}</tspan>`).join('');
-    const paint = `font-size="${size}" font-weight="${bold ? 900 : 500}" text-anchor="middle"`;
-    return svgPicture(0, 0, `${gradient ? `<defs><linearGradient id="letters" x2="0" y2="1"><stop offset=".15" stop-color="${css(gradient[0])}"/><stop offset=".95" stop-color="${css(gradient[1])}"/></linearGradient></defs>` : ''}
-<g>${shadow && outline ? `<text ${paint} fill="${css(outline)}" stroke="${css(outline)}" stroke-width="${outlineWidth}" opacity=".45" transform="translate(0 ${round(size * 0.07)})">${lines}</text>` : ''}
-<text ${paint} fill="${gradient ? 'url(#letters)' : css(color)}" ${outline ? `stroke="${css(outline)}" stroke-width="${outlineWidth}" paint-order="stroke"` : ''}>${lines}</text></g>`, { name, fit: Math.ceil(outline ? outlineWidth : 2) + 1 });
+/**
+ * Large letters as a picture: a title, a word that jumps, a sign. \n makes lines. gradient: [upper colour, lower colour] (without color: that of the theme)
+ * logo: with a second line around them and a light over them, dancing up and down
+ */
+export function textPicture(text, { size = 40, color = null, gradient = color ? null : look().title, outline: around = look().line, outlineWidth = size * 0.16, shadow = true, bold = true, logo = false, name = String(text).replace(/\s+/g, ' ').slice(0, 20) } = {}) {
+    const dance = logo && !['neon', 'castle', 'clean', 'paper', 'retro', 'space'].includes(look().name);
+    const lines = String(text).split('\n').map((l, i) => { const n = [...l].length, up = Array.from({ length: n }, (_, k) => (k % 2 ? 1 : -1) * size * 0.045); return `<tspan x="0" y="${round(i * size * 1.2)}"${dance && n > 1 && n < 12 ? ` dy="${up.map((v, k) => round(k ? v - up[k - 1] : v)).join(' ')}" rotate="${up.map((v, k) => (k % 2 ? 4 : -4)).join(' ')}"` : ''}>${safe(l) || ' '}</tspan>`; }).join('');
+    const paint = `font-size="${size}" font-weight="${bold ? 900 : 500}" text-anchor="middle"`, wide = logo ? outlineWidth * 1.15 : outlineWidth, second = logo && around ? wide + size * 0.13 : 0, rim = bright(around ?? '#000000') > 0.6 ? look().main : '#ffffff';
+    return svgPicture(0, 0, `${gradient ? `<defs><linearGradient id="letters" x2="0" y2="1"><stop offset=".15" stop-color="${css(gradient[0])}"/><stop offset=".95" stop-color="${css(gradient[1])}"/></linearGradient><linearGradient id="shine" x2="0" y2="1"><stop offset=".12" stop-color="#fff" stop-opacity=".75"/><stop offset=".52" stop-color="#fff" stop-opacity=".25"/><stop offset=".53" stop-color="#fff" stop-opacity="0"/></linearGradient></defs>` : ''}
+<g>${shadow && around ? `<text ${paint} fill="${css(around)}" stroke="${css(bright(around) > 0.6 ? '#22263a' : around)}" stroke-width="${second || wide}" opacity="${bright(around) > 0.6 ? 0.25 : 0.45}" transform="translate(0 ${round(size * (logo ? 0.11 : 0.07))})">${lines}</text>` : ''}
+${second ? `<text ${paint} fill="${css(rim)}" stroke="${css(rim)}" stroke-width="${second}"${look().style === 'neon' ? ' filter="url(#glow)"' : ''}>${lines}</text>` : ''}
+<text ${paint} fill="${gradient ? 'url(#letters)' : css(color ?? '#ffffff')}" ${around ? `stroke="${css(around)}" stroke-width="${wide}" paint-order="stroke"` : ''}>${lines}</text>${logo && gradient ? `<text ${paint} fill="url(#shine)">${lines}</text>` : ''}</g>`, { name, fit: Math.ceil(around ? second || wide : 2) + 1 });
 }
 
 /* ------------------------------------------------------------------------- people --- */
@@ -99,51 +157,4 @@ ${front ? `<path d="${front}" fill="${css(hairColor)}" stroke="${hairLine}" stro
     return svgPicture(round(84 * k), round(size * (1 + over / 100)), `<g transform="scale(${k}) translate(42 ${4 + over})"><ellipse cy="93" rx="20" ry="3" fill="#000" opacity=".22"/>${leg(-6, a)}${leg(6, b)}
 ${arm(side ? -8 : -15, left, 1)}<path d="M-14 48 Q-14 41 -6 41 H6 Q14 41 14 48 V64 Q14 70 8 70 H-8 Q-14 70 -14 64 z" fill="${css(shirt)}" stroke="${shirtLine}" stroke-width="1.6"/><path d="M-14 48 Q-14 41 -6 41 H6 Q14 41 14 48 V64 Q14 70 8 70 H-8 Q-14 70 -14 64 z" fill="url(#top)" opacity=".5"/>${arm(side ? 6 : 15, right, -1)}
 <g transform="translate(0 23)">${head}</g></g>`, { name });
-}
-
-/* -------------------------------------------------------------------- backgrounds --- */
-
-const SKY = { day: ['#4ea8f5', '#bfe6ff', '#eef9ff'], sunset: ['#3f2a72', '#e0637a', '#ffcf8a'], night: ['#080c24', '#1a2354', '#34407e'], dawn: ['#5b6fb5', '#f3a6b0', '#ffe9c7'] };
-const TINT = { day: ['#ffffff', 0], sunset: ['#5a2a5e', 0.42], night: ['#0a1030', 0.66], dawn: ['#8a6a9a', 0.25] };
-/** the same background for the same seed */
-function dice(seed) { let s = (seed * 2654435761) >>> 0; return (a = 1, b = null) => { s = (s + 0x6d2b79f5) >>> 0; let t = Math.imul(s ^ (s >>> 15), s | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); const r = ((t ^ (t >>> 14)) >>> 0) / 4294967296; return b === null ? r * a : a + r * (b - a); }; }
-
-/**
- * A background. kind: hills forest city sea desert snow cave room pattern · time: day sunset night dawn (outdoors) · seed: another one of the kind
- * ground: how high the ground is, from the lower edge (stage units) · color: for pattern and room
- */
-export function scenery(kind = 'hills', { w = 480, h = 270, time = 'day', seed = 1, ground = 60, color = null, name = kind } = {}) {
-    if (!Object.hasOwn(SKY, time)) throw new Error(`pic.scene: time '${time}' 은 없습니다 (${Object.keys(SKY).join(', ')})`);
-    const r = dice(seed + kind.length * 31), [tint, much] = TINT[time], c = (v, k = 1) => css(mix(v, tint, much * k)), y0 = h - ground, horizon = mix(SKY[time][2], SKY[time][1], 0.35), far = (v, d) => css(mix(mix(v, tint, much), horizon, d));
-    const many = (n, f) => Array.from({ length: n }, (_, i) => f(i)).join('');
-    const wave = (y, up, step, fill, extra = '') => { let d = `M0 ${h} V${round(y)}`; for (let x = 0; x < w; x += step) d += ` Q${round(x + step / 2)} ${round(y - up * r(0.3, 1.7))} ${round(Math.min(w, x + step))} ${round(y + up * r(-0.25, 0.25))}`; return `<path d="${d} V${h} z" fill="${fill}" ${extra}/>`; };
-    const cloud = (x, y, s, o) => `<g transform="translate(${round(x)} ${round(y)}) scale(${round(s)})" fill="${c('#ffffff', 0.7)}" opacity="${o}"><ellipse rx="30" ry="10"/><circle cx="-12" cy="-7" r="11"/><circle cx="5" cy="-11" r="14"/><circle cx="19" cy="-5" r="9"/></g>`;
-    const sky = () => `<defs><linearGradient id="sky" x2="0" y2="1">${SKY[time].map((s, i) => `<stop offset="${[0, 0.62, 1][i]}" stop-color="${s}"/>`).join('')}</linearGradient></defs><rect width="${w}" height="${h}" fill="url(#sky)"/>
-${time === 'night' ? many(46, () => `<circle cx="${round(r(w))}" cy="${round(r(h * 0.6))}" r="${round(r(0.5, 1.3))}" fill="#fff" opacity="${round(r(0.35, 1))}"/>`) + `<circle cx="${w * 0.82}" cy="44" r="17" fill="#fdf6d8"/><circle cx="${w * 0.82 - 8}" cy="39" r="15" fill="${mix(SKY.night[0], SKY.night[1], 0.35) && css(mix(SKY.night[0], SKY.night[1], 0.35))}"/>`
-        : `<circle cx="${w * 0.8}" cy="${time === 'day' ? 46 : y0 - 26}" r="${time === 'day' ? 20 : 26}" fill="${time === 'day' ? '#fff3b8' : '#ffe3a0'}" filter="url(#glow)"/>`}
-${many(4, (i) => cloud((i + r(0.2, 0.8)) * (w / 4), r(26, 92), r(0.6, 1.25), time === 'night' ? 0.12 : round(r(0.6, 0.92))))}`;
-    const pine = (x, y, s, fill) => `<path transform="translate(${round(x)} ${round(y)}) scale(${round(s)})" d="M0 -46 L11 -26 H5 L15 -11 H8 L18 4 H-18 L-8 -11 H-15 L-5 -26 H-11 z M-2.5 4 h5 v7 h-5 z" fill="${fill}"/>`;
-    const tree = (x, y, s, d) => `<g transform="translate(${round(x)} ${round(y)}) scale(${round(s)})"><path d="M-3 0 L-2 -22 H2 L3 0 z" fill="${far('#7a4f2f', d)}"/><circle cy="-32" r="14" fill="${far('#3f9e4d', d)}"/><circle cx="-10" cy="-25" r="9.5" fill="${far('#3f9e4d', d)}"/><circle cx="10" cy="-25" r="9.5" fill="${far('#378c45', d)}"/><circle cx="-4" cy="-36" r="6" fill="${far('#6cc46c', d)}" opacity=".7"/></g>`;
-    const grass = (y, a, b) => `<path d="M0 ${y} H${w} V${h} H0 z" fill="${c(a)}"/><rect y="${y}" width="${w}" height="5" fill="${c(b)}"/>${many(34, () => { const x = r(w), t = y + r(12, Math.max(14, h - y - 4)); return `<path d="M${round(x)} ${round(t)} l2 -6 l2 6 l2 -5 l1.5 5" fill="none" stroke="${c(b)}" stroke-width="1.3" opacity=".7"/>`; })}`;
-    const kinds = {
-        // nothing in front: for works that draw their own ground
-        sky: () => sky() + wave(h - 34, 24, 150, far('#8fcfa8', 0.62)) + wave(h - 10, 18, 110, far('#6fbf86', 0.48)),
-        hills: () => sky() + wave(y0 - 34, 34, 130, far('#7cc49a', 0.45)) + wave(y0 - 10, 22, 100, far('#58b368', 0.2)) + many(5, () => tree(r(20, w - 20), y0 + 1, r(0.8, 1.25), 0.08)) + grass(y0, '#4aa656', '#7ed07a'),
-        forest: () => sky() + many(15, (i) => pine((i + r(0.2, 0.8)) * (w / 15), y0 - 4, r(1.7, 2.6), far('#2f7d5a', 0.6))) + many(12, (i) => pine((i + r(0.1, 0.9)) * (w / 12), y0 + 2, r(1.9, 2.7), far('#25694a', 0.3))) + many(6, (i) => pine((i + r(0.1, 0.9)) * (w / 6), y0 + 5, r(2, 2.9), far('#1d5a3e', 0.05))) + grass(y0, '#2f7a45', '#55a85c'),
-        city: () => {
-            const row = (d, low, high, wide) => { let out = '', x = -r(10); while (x < w) { const bw = r(wide * 0.7, wide * 1.3), bh = r(low, high), top = y0 - bh; out += `<rect x="${round(x)}" y="${round(top)}" width="${round(bw)}" height="${round(bh + 4)}" fill="${far(['#6d7fa8', '#8a7fa8', '#6f93a8'][Math.floor(r(3))], d)}"/>`; if (d < 0.5) for (let wy = top + 7; wy < y0 - 8; wy += 10) for (let wx = x + 5; wx < x + bw - 7; wx += 9) out += `<rect x="${round(wx)}" y="${round(wy)}" width="4.5" height="5.5" fill="${time === 'day' ? '#dff1ff' : '#ffe08a'}" opacity="${r() < (time === 'day' ? 0.8 : 0.55) ? 0.85 : 0.14}"/>`; x += bw + r(1, 5); } return out; };
-            return sky() + row(0.62, 60, 150, 34) + row(0.22, 34, 108, 44) + `<rect y="${y0}" width="${w}" height="${ground}" fill="${c('#4a5066')}"/><rect y="${y0}" width="${w}" height="7" fill="${c('#a9b0c2')}"/>${many(9, (i) => `<rect x="${i * 56 + 10}" y="${round(y0 + ground * 0.55)}" width="28" height="3.4" rx="1" fill="${c('#f4f1de')}" opacity=".8"/>`)}`;
-        },
-        sea: () => `${sky()}<path d="M${w * 0.1} ${y0 - 34} q30 -26 62 -4 q22 -10 44 4 z" fill="${far('#4f9d69', 0.4)}"/><rect y="${y0 - 34}" width="${w}" height="${ground + 34}" fill="${c('#2f8fd0')}"/>${many(4, (i) => wave(y0 - 20 + i * ((ground + 10) / 4), 5, 46 + i * 8, c(['#3a9ddb', '#2f8fd0', '#2580bf', '#1f70aa'][i])))}${many(22, () => `<path d="M${round(r(w))} ${round(r(y0 - 24, h - 6))} q6 -3 12 0" stroke="#fff" stroke-width="1.4" fill="none" opacity=".45"/>`)}`,
-        desert: () => sky() + wave(y0 - 30, 26, 160, far('#e9b872', 0.45)) + wave(y0 - 8, 16, 120, far('#dfa458', 0.15)) + many(4, () => `<path transform="translate(${round(r(20, w - 20))} ${y0 + 3}) scale(${round(r(0.8, 1.4))})" d="M-4 0 V-34 a4 4 0 0 1 8 0 V0 z M4 -14 h7 a3 3 0 0 0 3 -3 v-8 M-4 -10 h-6 a3 3 0 0 1 -3 -3 v-7" fill="${c('#4f9d69')}" stroke="${c('#4f9d69')}" stroke-width="5"/>`) + wave(y0 + 4, 5, 90, c('#d08f3f')),
-        snow: () => sky() + wave(y0 - 34, 36, 140, far('#c9dcf0', 0.3)) + many(9, (i) => pine((i + r(0.1, 0.9)) * (w / 9), y0 + 1, r(1.2, 2.1), far('#4b8074', 0.25))) + wave(y0 - 2, 7, 110, c('#f4f9ff')) + many(60, () => `<circle cx="${round(r(w))}" cy="${round(r(h))}" r="${round(r(0.8, 2.2))}" fill="#fff" opacity="${round(r(0.4, 0.95))}"/>`),
-        cave: () => `<defs><radialGradient id="deep"><stop offset="0" stop-color="#5a4a78"/><stop offset="1" stop-color="#15111f"/></radialGradient></defs><rect width="${w}" height="${h}" fill="url(#deep)"/>${many(11, (i) => { const x = (i + r(0.1, 0.9)) * (w / 11), l = r(22, 78); return `<path d="M${round(x - 15)} -2 L${round(x)} ${round(l)} L${round(x + 15)} -2 z" fill="#2a2238"/>`; })}${many(8, () => { const x = r(w), y = r(70, y0 - 12); return `<path d="M${round(x)} ${round(y)} l4 -9 l4 9 l-4 7 z" fill="#7de2d1" opacity=".6" filter="url(#glow)"/>`; })}${wave(y0, 6, 60, '#3a2f4c')}<rect y="${y0 + 10}" width="${w}" height="${ground}" fill="#2d243c"/>`,
-        room: () => { const wall = color ?? '#f3dcc0', wood = '#b77b4b'; return `<rect width="${w}" height="${h}" fill="${css(wall)}"/>${many(12, (i) => `<rect x="${i * 40}" width="20" height="${y0}" fill="#fff" opacity=".13"/>`)}<rect y="${y0 - 9}" width="${w}" height="9" fill="${light(wall, 0.45)}"/>
-<g transform="translate(${w * 0.68} 34)"><rect x="-5" y="-5" width="112" height="86" rx="4" fill="#fff"/><rect width="102" height="76" fill="${SKY[time][1]}"/><circle cx="76" cy="20" r="10" fill="${time === 'night' ? '#fdf6d8' : '#fff3b8'}"/><path d="M0 60 q26 -22 52 -4 q26 -16 50 2 v18 h-102 z" fill="${c('#58b368')}"/><path d="M51 0 V76 M0 38 H102" stroke="#fff" stroke-width="4"/></g>
-<g transform="translate(${w * 0.13} 46)"><rect width="66" height="50" rx="3" fill="${wood}"/><rect x="5" y="5" width="56" height="40" fill="#bfe3f5"/><path d="M5 45 l18 -20 l13 12 l9 -8 l16 16 z" fill="#6aa86f"/></g>
-<rect y="${y0}" width="${w}" height="${ground}" fill="${wood}"/>${many(4, (i) => `<path d="M0 ${round(y0 + (i * ground) / 4)} H${w}" stroke="${dark(wood, 0.3)}" stroke-width="1.4"/>${many(5, (k) => `<path d="M${round(k * 100 + (i % 2) * 50)} ${round(y0 + (i * ground) / 4)} v${ground / 4}" stroke="${dark(wood, 0.3)}" stroke-width="1.2"/>`)}`)}`; },
-        pattern: () => { const p = color ?? '#2a3166'; return `<defs><radialGradient id="mid" cx=".5" cy=".4" r=".85"><stop offset="0" stop-color="${light(p, 0.14)}"/><stop offset="1" stop-color="${dark(p, 0.34)}"/></radialGradient><pattern id="dots" width="36" height="36" patternUnits="userSpaceOnUse" patternTransform="rotate(${[0, 45, 30][seed % 3]})">${['<circle cx="18" cy="18" r="6"/>', '<rect width="18" height="36"/>', '<path d="M18 8 l10 10 l-10 10 l-10 -10 z"/>'][seed % 3]}</pattern></defs><rect width="${w}" height="${h}" fill="url(#mid)"/><rect width="${w}" height="${h}" fill="url(#dots)" style="fill:url(#dots)" opacity=".05"/>`.replace('<pattern id="dots"', '<pattern id="dots" fill="#fff"'); },
-    };
-    if (!Object.hasOwn(kinds, kind)) throw new Error(`pic.scene: '${kind}' 는 없습니다 (${Object.keys(kinds).join(', ')})`);
-    return svgPicture(w, h, kinds[kind](), { name });
 }

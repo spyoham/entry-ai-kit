@@ -35,6 +35,9 @@ export function svgPicture(w, h, markup, { name = 'svg', fit = null } = {}) {
     return { name, w, h, fit, svg: `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${w || 10}" height="${h || 10}" viewBox="${box}" font-family="${FONT}" stroke-linejoin="round" stroke-linecap="round">${DEFS}${inner}</svg>` };
 }
 
+/** a picture inside another drawing: at (x, y), w x h large. '' for one that is no SVG with a size of its own */
+export const inlay = (p, x, y, w, h, more = '') => (p?.svg && p.fit === null ? p.svg.replace(/^<svg\b([^>]*?) width="[^"]*" height="[^"]*"/, (_, a) => `<svg${a} x="${x}" y="${y}" width="${w}" height="${h}" ${more}`) : '');
+
 const keep = path.join(ROOT, 'out', '.cache', 'svg');
 const fileOf = (p) => path.join(keep, crypto.createHash('sha1').update(`${VERSION} ${DENSITY} ${p.w} ${p.h} ${p.fit} ${p.svg}`).digest('hex') + '.png');
 

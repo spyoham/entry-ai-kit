@@ -7,10 +7,17 @@ import url from 'node:url';
 import { colour, mix } from './colour.mjs';
 import { pngFile } from './png.mjs';
 import { svgPicture, DENSITY, css } from './svg.mjs';
-import { buttonPictures, panel, textPicture, person, scenery } from './art.mjs';
+import { buttonPictures, panel, plateSvg, textPicture, person, bubble } from './art.mjs';
+import { scenery } from './scenery.mjs';
+import { thing } from './things.mjs';
+import { animal } from './animals.mjs';
+import { theme, look, plateFor, bright, ink, remark } from './theme.mjs';
+import { wide, atWords } from './lines.mjs';
+export { wide };
+export { title, hud, ambient } from './screens.mjs';
 export { model, packModels } from './model.mjs';
 export { views, noise3 } from './views.mjs';
-export { colour, mix };
+export { colour, mix, theme };
 
 /* ------------------------------------------------------------------ PNG --- */
 
@@ -78,15 +85,21 @@ export const pic = {
     svg: (w, h, markup, { name = 'svg' } = {}) => Object.assign(svgPicture(w, h, markup, { name }), { covers: filled(w, h, markup) }),
     /** large letters as a picture (a title, a sign): { size, color, gradient: [upper, lower], outline, outlineWidth, shadow, bold }. \n makes lines */
     text: (text, options) => Object.assign(textPicture(text, options), { words: true, about: [wide(text, options?.size ?? 40) + 12, String(text).split('\n').length * (options?.size ?? 40) * 1.2] }),
-    /** a rounded plate for texts to stand on: { color, border, radius, title, titleColor } */
+    /** a plate for texts to stand on, in the look of the theme: { color, border, radius, title, titleColor } */
     panel: (w, h, options) => Object.assign(panel(w, h, options), { plate: true }),
+    /** a speech bubble with a picture or a short text in it, what someone wants or thinks: pic.bubble(pic.thing('apple', { size: 40 })), { tail: 'left' 'right' 'down' 'none', color, fontSize } */
+    bubble: (inside, options) => bubble(inside, options),
     /**
      * a person: { size (height), view: 'full' 'bust', face, hair, hairColor, skin, shirt, pants, shoes, hat, hatColor, pose, side: true (looks right), blink: true (eyes shut) }.
      * face: calm smile laugh sad angry surprised wink sleep worried. hair: short spiky bob long tail curly none. hat: cap crown straw wizard helmet. pose: stand walk1 walk2 cheer point hold
      */
     person: (options) => person(options),
-    /** a background: hills forest city sea desert snow cave room pattern, { time: 'day' 'sunset' 'night' 'dawn', ground: height of the ground, seed, color (pattern, room) } */
-    scene: (kind, options) => Object.assign(scenery(kind, options), { covers: true }),
+    /** a drawing that is ready: pic.thing('apple', { size: 48 }), { color } in another colour, { step: 2 } the second picture of what moves (names: node tools/help.mjs thing) */
+    thing: (kind, options) => thing(kind, options),
+    /** an animal: cat dog rabbit bear panda fox pig mouse hamster lion tiger cow sheep monkey koala elephant frog chick duck penguin owl, { size: 70, pose: 'stand walk1 walk2 jump sit sleep', face (as people have), view: 'full' 'face', color }. It looks to the right */
+    animal: (kind, options) => animal(kind, options),
+    /** a background, without a name the one of the theme: hills forest city sea beach desert snow jungle farm volcano cave castle graveyard room classroom kitchen stage stadium underwater space moon candy sky pattern table paper neon, { time: 'day' 'sunset' 'night' 'dawn', ground: height of the ground, seed, color (pattern, room) } */
+    scene: (kind, options) => { const given = typeof kind === 'string', [own, more] = look().back; return Object.assign(scenery(given ? kind : own, { ...(given ? {} : more), ...(given ? options : kind) }), { covers: true }); },
     rect: (w, h, fill, { name = 'rect', radius = 0, border = null, borderWidth = 2 } = {}) => painted(name, w, h, (x, y) => {
         const dx = Math.max(radius - x, x - (w - radius), 0), dy = Math.max(radius - y, y - (h - radius), 0);
         const d = Math.hypot(dx, dy);
@@ -171,6 +184,9 @@ export const sound = (file, { name, duration } = {}) => ({ name: name ?? String(
  */
 export function sprite(id, { name = id, pictures = [pic.blank()], sounds = [], x = 0, y = 0, scale = 1, scaleX = scale, scaleY = scale,
     rotation = 0, direction = 90, visible = true, scene = null, rotateMethod = 'free', selected = 1, lock = false, entity = {} } = {}) {
+    pictures = [pictures].flat(Infinity);         // (one picture, or lists in the list, are fine)
+    const wrong = pictures.findIndex((p) => !p || typeof p !== 'object' || !(p.svg || p.file || p.rgba || p.buf));
+    if (wrong >= 0) throw new Error(`sprite('${id}'): pictures 의 ${wrong + 1}번째가 그림이 아닙니다 (pic.thing('star'), pic.svg(…) 처럼 pic 이 준 것을 넣습니다)`);
     return { kind: 'sprite', id, name, pictures, sounds, scene, rotateMethod, selected, lock, entity: { x, y, scaleX, scaleY, rotation, direction, visible, ...entity } };
 }
 
@@ -201,11 +217,13 @@ ${noise ? `on('objectClick', '${id}', function () { sound('${noise}'); });\n` : 
 export function slider(id, options = {}) {
     return movable(sliderAt(id, options), (dx, dy) => slider(id, { ...options, x: (options.x ?? 0) + dx, y: (options.y ?? 0) + dy }));
 }
-function sliderAt(id, { value, min = 0, max = 10, step = 1, label = value, x = 0, y = 0, width = 120, color = '#4f80ff', textColor = '#ffffff', scene = null, visible = true } = {}) {
+function sliderAt(id, { value, min = 0, max = 10, step = 1, label = value, x = 0, y = 0, width = 120, color = look().main, plate = look().plate, textColor = ink(plate || '#000000'), scene = null, visible = true } = {}) {
     if (!value) throw new Error(`slider('${id}', { value: 'SPEED', min, max }): value 는 main.js 의 변수 이름입니다`);
     const c = css(color), knob = sprite(id, { name: `${label} 손잡이`, x, y, scene, visible, rotateMethod: 'none', pictures: [svgPicture(20, 20, `<g filter="url(#shadow)"><circle cx="10" cy="9" r="7.5" fill="#fff" stroke="${c}" stroke-width="3"/></g>`)] });
-    const track = sprite(id + '_track', { name: `${label} 밀대`, x, y, scene, visible, pictures: [svgPicture(width + 10, 10, `<rect x="1" y="1" width="${width + 8}" height="8" rx="4" fill="#0b0f22" opacity=".45"/><rect x="2" y="2" width="${width + 6}" height="6" rx="3" fill="${c}" opacity=".75"/>`)] });
-    const words = textBox(id + '_label', { name: `${label} 글`, text: label, x, y: y + 17, fontSize: 12, bold: true, color: textColor, scene, visible });
+    // (the plate is 48 high, its middle 7 over the rail)
+    const W = width + 40, rail = `<rect x="15" y="27" width="${width + 10}" height="8" rx="4" fill="${bright(plate || '#000000') > 0.5 ? '#22263a' : '#ffffff'}" opacity=".22"/><rect x="16.5" y="28.5" width="${width + 7}" height="5" rx="2.5" fill="${c}"/>`;
+    const track = sprite(id + '_track', { name: `${label} 밀대`, x, y: y + 7, scene, visible, pictures: [svgPicture(W, 48, (plate ? plateSvg(W, 48, { color: plate, tape: false, radius: 12 }) : '') + rail, { name: 'slider' })] });
+    const words = textBox(id + '_label', { name: `${label} 글`, text: label, x, y: y + 18, fontSize: 12, bold: true, color: textColor, scene, visible });
     knob.source = `let ${id}$drag = 0;
 // 밀대: ${value} 를 ${min} 에서 ${max} 까지
 on(['start', 'scene'], '${id}', function () {
@@ -233,23 +251,22 @@ on(['start', 'scene'], '${id}_label', function () { let was = ''; for (;;) { if 
 export function graph(id, options = {}) {
     return movable(graphAt(id, options), (dx, dy) => graph(id, { ...options, x: (options.x ?? 0) + dx, y: (options.y ?? 0) + dy }));
 }
-function graphAt(id, { lines = [], title = '', x = 0, y = 0, width = 200, height = 150, min = 0, max = 10, every = 0.5, per = '', keep = 60, when = '', xName = per ? '' : '시간', color = '#fffdf5', scene = null } = {}) {
+function graphAt(id, { lines = [], title = '', x = 0, y = 0, width = 200, height = 150, min = 0, max = 10, every = 0.5, per = '', keep = 60, when = '', xName = per ? '' : '시간', color = look().panel, scene = null } = {}) {
     if (!lines.length || lines.some((l) => !l?.value)) throw new Error(`graph('${id}', { lines: [{ value: 'count', name: '수', color: '#e76f51' }] }): value 는 main.js 의 변수 이름(또는 식)입니다`);
     if (!(max > min)) throw new Error(`graph('${id}'): max 는 min 보다 커야 합니다`);
-    const own = ['#e76f51', '#2a9d8f', '#4f80ff', '#9b5de5', '#b8860b'], r1 = (v) => Math.round(v * 10) / 10;
+    const words = bright(color) > 0.5 ? '#33302c' : '#ffffff', faint = bright(color) > 0.5 ? '#55504a' : '#d5d9ee', own = bright(color) > 0.5 ? ['#e76f51', '#2a9d8f', '#4f80ff', '#9b5de5', '#b8860b'] : ['#ff9f6b', '#5fe0c8', '#8db4ff', '#d3a4ff', '#ffd23f'], r1 = (v) => Math.round(v * 10) / 10;
     const all = lines.map((l, i) => ({ name: String(l.value), ...l, color: css(l.color ?? own[i % own.length]), list: `${id}_${i + 1}` }));
     // the head: the title, then the names (on a row of their own when they do not fit beside it)
     const names = all.reduce((w, l) => w + 24 + wide(l.name, 12), 0), beside = 24 + (title ? wide(title, 13) + 12 : 0) + names <= width;
     const left = 14 + wide(String(Math.round(max * 2)), 11), right = width - 14, top = beside || !title ? 32 : 47, bottom = height - (xName ? 23 : 19);
     let at = beside && title ? width - 10 - names : 12;
     const row = beside || !title ? 18 : 34, safe = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
-    const plate = svgPicture(width, height, `<g filter="url(#shadow)"><rect x="4" y="2" width="${width - 8}" height="${height - 9}" rx="10" fill="${css(color)}"/></g>
-<rect x="4" y="2" width="${width - 8}" height="${height - 9}" rx="10" fill="none" stroke="#1b1b2f" stroke-opacity=".25" stroke-width="2"/>
-${title ? `<text x="12" y="18" font-size="13" font-weight="800" fill="#33302c">${safe(title)}</text>` : ''}
-${all.map((l) => { const s = `<path d="M${r1(at)} ${row - 4} h12" stroke="${l.color}" stroke-width="3.4" stroke-linecap="round"/><text x="${r1(at + 16)}" y="${row}" font-size="12" font-weight="700" fill="#33302c">${safe(l.name)}</text>`; at += 24 + wide(l.name, 12); return s; }).join('')}
-${[0, 1, 2, 3, 4].map((k) => `<path d="M${r1(left)} ${r1(top + ((bottom - top) * k) / 4)} H${right}" stroke="#33302c" stroke-opacity="${k === 4 ? 0.75 : 0.16}" stroke-width="${k === 4 ? 1.6 : 1}"/>`).join('')}
-<path d="M${r1(left)} ${top} V${bottom}" stroke="#33302c" stroke-opacity=".75" stroke-width="1.6"/>
-${xName ? `<text x="${right}" y="${height - 11.5}" font-size="9.5" text-anchor="end" fill="#55504a">${safe(xName)} →</text>` : ''}`, { name: 'graph' });
+    const plate = svgPicture(width, height, `${plateSvg(width, height, { color, tape: false, ...(['wood', 'stone', 'pixel'].includes(look().style) ? { style: 'gloss', radius: look().style === 'wood' ? 6 : 2, border: look().accent } : {}) })}
+${title ? `<text x="12" y="18" font-size="13" font-weight="800" fill="${words}">${safe(title)}</text>` : ''}
+${all.map((l) => { const s = `<path d="M${r1(at)} ${row - 4} h12" stroke="${l.color}" stroke-width="3.4" stroke-linecap="round"/><text x="${r1(at + 16)}" y="${row}" font-size="12" font-weight="700" fill="${words}">${safe(l.name)}</text>`; at += 24 + wide(l.name, 12); return s; }).join('')}
+${[0, 1, 2, 3, 4].map((k) => `<path d="M${r1(left)} ${r1(top + ((bottom - top) * k) / 4)} H${right}" stroke="${words}" stroke-opacity="${k === 4 ? 0.75 : 0.16}" stroke-width="${k === 4 ? 1.6 : 1}"/>`).join('')}
+<path d="M${r1(left)} ${top} V${bottom}" stroke="${words}" stroke-opacity=".75" stroke-width="1.6"/>
+${xName ? `<text x="${right}" y="${height - 11.5}" font-size="9.5" text-anchor="end" fill="${faint}">${safe(xName)} →</text>` : ''}`, { name: 'graph' });
     const X = x - width / 2, Y = y + height / 2, tall = bottom - top, last = (l) => `${l}[${l}.length]`;
     const step = Math.round((right - left) / (keep - 1) * 100) / 100, high = (v) => `${r1(Y - bottom)} + (clamp(${v}, ${min}, ${id}_top) - ${min}) * high`;
     const anew = `${all.map((l) => `${l.list} = [];`).join(' ')} ${id}_top = ${max};${per ? ` ${id}_step = 1; ${id}_n = 0;` : ''} eraseAll();`;
@@ -300,10 +317,10 @@ ${taller('            ', (l) => last(l.list))}
         }
     }
 });`}
-on(['start', 'scene'], '${id}_high', function () { let was = ''; for (;;) { if (${id}_top != was) { was = ${id}_top; write(was); } } });
-on(['start', 'scene'], '${id}_half', function () { let was = ''; for (;;) { if (${id}_top != was) { was = ${id}_top; write((was + ${min}) / 2); } } });
+on(['start', 'scene'], '${id}_high', function () { let was = ''; for (;;) { if (${id}_top != was) { was = ${id}_top; write(was < 10000 ? was : \`\${Math.round(was / 1000) / 10}만\`); } } });
+on(['start', 'scene'], '${id}_half', function () { let was = ''; for (;;) { if (${id}_top != was) { was = ${id}_top; let middle = (was + ${min}) / 2; write(middle < 10000 ? middle : \`\${Math.round(middle / 1000) / 10}만\`); } } });
 `;
-    const number = (part, text, py) => textBox(id + part, { name: `${title || '그래프'} 눈금`, text: String(text), x: r1(X + left - 5), y: r1(Y - py), fontSize: 11, align: 'right', color: '#55504a', scene });
+    const number = (part, text, py) => textBox(id + part, { name: `${title || '그래프'} 눈금`, text: String(text), x: r1(X + left - 5), y: r1(Y - py), fontSize: 11, align: 'right', color: faint, scene });
     return [number('_high', max, top), number('_half', (max + min) / 2, (top + bottom) / 2), number('_low', min, bottom), pen, sprite(id + '_plate', { name: `${title || '그래프'} 판`, x, y, scene, pictures: [plate] })];
 }
 
@@ -329,7 +346,15 @@ const shifted = (o, dx, dy) => (o.moved ? o.moved(dx, dy) : Array.isArray(o) ? o
  */
 export function row(things, { x = 0, y = 0, gap = 10, down = false } = {}) {
     if (!Array.isArray(things) || things.some((o) => !Array.isArray(o) && !o?.entity)) throw new Error("row([button('a', { … }), button('b', { … })], { y: -115, gap: 10 }) 처럼 오브젝트의 배열을 줍니다");
-    const all = things.map(edges), long = all.map((e) => (down ? e[3] - e[2] : e[1] - e[0])), whole = long.reduce((a, b) => a + b, 0) + gap * (things.length - 1), room = down ? 270 : 480;
+    const all = things.map(edges), long = all.map((e) => (down ? e[3] - e[2] : e[1] - e[0])), room = down ? 270 : 480, bare = long.reduce((a, b) => a + b, 0);
+    // too much: smaller gaps, then two rows, the second towards the middle of the stage
+    if (things.length > 1 && bare + gap * (things.length - 1) > room - 8) gap = Math.min(gap, Math.max(4, Math.floor((room - 8 - bare) / (things.length - 1))));
+    const whole = bare + gap * (things.length - 1);
+    if (whole > room && !down && things.length > 2) {
+        const sum = (k) => long.slice(0, k).reduce((a, b) => a + b, 0), cut = long.map((_, k) => k).slice(1).sort((a, b) => Math.abs(sum(a) - bare / 2) - Math.abs(sum(b) - bare / 2))[0], step = Math.max(...all.map((e) => e[3] - e[2])) + 8;
+        remark(`row: ${things.length}개가 한 줄(480)에 들어가지 않아 두 줄로 놓았습니다 (y ${y < 0 ? `${y + step}, ${y}` : `${y}, ${y - step}`}). 한 줄로 하려면 width 를 줄입니다`);
+        return [...row(things.slice(0, cut), { x, y: y < 0 ? y + step : y, gap: 10 }), ...row(things.slice(cut), { x, y: y < 0 ? y : y - step, gap: 10 })];
+    }
     if (whole > room) throw new Error(`row: 모두 놓으면 ${down ? '높이' : '너비'}가 ${Math.round(whole)} 이라 무대(${room})를 넘습니다 (${things.map((o) => [o].flat(Infinity)[0].id).join(', ')}): 작게 하거나 gap 을 줄이거나 row 둘로 나눕니다`);
     let at = -whole / 2;
     return things.map((o, i) => {
@@ -341,16 +366,20 @@ export function row(things, { x = 0, y = 0, gap = 10, down = false } = {}) {
 
 const ALIGN = { center: 0, left: 1, right: 2 };
 /** about how wide a text is on one line */
-const wide = (text, fontSize) => Math.max(...String(text).split('\n').map((l) => [...l].reduce((w, c) => w + (/[\u1100-\uffff]/.test(c) ? 0.95 : /[A-Z0-9%@&+=]/.test(c) ? 0.66 : c === ' ' ? 0.32 : 0.54), 0))) * fontSize;
 /**
- * A text box. width / height: the box in stage units (used when lineBreak is true: the text wraps inside it;
+ * A text box (글상자). width / height: the box in stage units (used when lineBreak is true: the text wraps inside it;
  * without lineBreak the box grows with the text, on one line). `write(text)` changes the text.
  * plate: a plate behind it for a text that is always seen: its width, or { width, height, color, … } (as pic.panel), or true (as wide as the text).
  */
-export function textBox(id, { name = id, text = '', x = 0, y = 0, width = 200, height = 30, fontSize = 20, color = '#000000', bgColor = 'transparent',
+export function textBox(id, { name = id, text = '', x = 0, y = 0, width = 200, height = 30, fontSize = 20, color = null, bgColor = 'transparent',
     align = 'center', lineBreak = false, bold = false, italic = false, underLine = false, strike = false, font = 'Nanum Gothic', visible = true, scene = null, plate = null, sounds = [], rotateMethod = 'free', lock = false, entity = null } = {}) {
     if (text === '' && !entity) text = ' ';          // (Entry shows the name of the object when there is no text)
+    if (lineBreak && !entity) text = atWords(text, width, height, fontSize);
     if (!(align in ALIGN)) throw new Error(`textBox ${id}: align is 'left', 'center' or 'right'`);
+    const { width: pw, height: ph, ...own } = typeof plate === 'object' ? plate ?? {} : { width: plate === true ? undefined : plate };
+    // (on a plate: letters that can be read on it, or a plate on which these letters can be read)
+    own.color ??= color ? plateFor(color) : look().plate;
+    color ??= plate ? ink(own.color) : '#000000';
     const box = {
         kind: 'textBox', id, name, text, scene, rotateMethod, lock, pictures: [], sounds,
         entity: { x, y, scaleX: 1, scaleY: 1, rotation: 0, direction: 90, colour: color, bgColor, font: `${bold ? 'bold ' : ''}${italic ? 'italic ' : ''}${fontSize}px ${font}`,
@@ -358,11 +387,11 @@ export function textBox(id, { name = id, text = '', x = 0, y = 0, width = 200, h
     };
     if (!plate) return box;
     if (!visible) throw new Error(`textBox '${id}': plate 는 늘 보이는 글에 붙습니다. 나타났다 사라지는 글의 판은 pic.panel 을 그림으로 가진 sprite 로 따로 둡니다`);
-    const { width: pw, height: ph, ...look } = typeof plate === 'object' ? plate : { width: plate === true ? undefined : plate };
-    const lines = String(text).split('\n').length, line = fontSize * 1.2;
-    const w = pw ?? (lineBreak ? width + 24 : String(text).trim() ? Math.ceil(wide(text, fontSize)) + 30 : 300), h = ph ?? (lineBreak ? height + 18 : Math.ceil(line * lines) + 12);
+    const lines = String(text).split('\n').length, line = fontSize * 1.2, needs = lineBreak ? width + 24 : String(text).trim() ? Math.ceil(wide(text, fontSize)) + 30 : 0;
+    // (never narrower than its text)
+    const w = Math.max(pw ?? (needs || 300), Math.min(needs, 476)), h = ph ?? (lineBreak ? height + 20 : Math.ceil(line * lines) + 16);
     // (without lineBreak x is the left end of a text to the left, and y the middle of its first line)
-    return [box, sprite(id + '_plate', { name: `${name} 판`, scene, x: lineBreak || align === 'center' ? x : align === 'left' ? x + w / 2 - 14 : x - w / 2 + 14, y: lineBreak ? y : y - (line * (lines - 1)) / 2 - 1, pictures: [pic.panel(w, h, { color: '#22306b', ...look })] })];
+    return [box, sprite(id + '_plate', { name: `${name} 판`, scene, x: lineBreak || align === 'center' ? x : align === 'left' ? x + w / 2 - 14 : x - w / 2 + 14, y: (lineBreak ? y : y - (line * (lines - 1)) / 2) - 2.5, pictures: [pic.panel(w, h, { tape: false, ...own })] })];
 }
 
 /* ---------------------------------------------------------------- sounds --- */
@@ -396,21 +425,24 @@ export const drums = () => Object.entries(DRUMS).map(([name, duration]) => ({ na
 
 /* ------------------------------------------------------------ tile maps --- */
 
+import { drawTiles, tileOf, groundOf } from './tiles.mjs';
 export { letters } from './letters.mjs';
 export { rooms } from './rooms.mjs';
 export { land } from './land.mjs';
 
-const LOOK = { '#': { color: '#8a5a3b', top: '#5fb04a', solid: true } };
 /**
  * A map of squares for side-view or top-view games. rows: texts from the top to the bottom, one letter a square.
- * tiles: { '#': { color, top (colour of the upper edge when nothing is above), solid, art: (x, y, open) => colour } }.
+ * tiles: { '#': 'grass', '=': 'wood', '^': 'spikes' }: grass dirt sand snow stone brick wood metal ice candy hedge wall (top view) neon cloud crate, not solid: spikes water lava ladder floor; without it '#' is the ground of the theme
+ *   floor: '#5d5470' a floor of squares under everything that is no wall (seen from above)
+ *   or { kind: 'brick', color: '#5a7', top: '#7c9', solid } to change it, or { art: (x, y, open) => colour }. In main.js tileAt(x, y) == TILE_SPIKES
  * Letters without a tile are empty squares; find(letter) tells where they stand. Use it like this:
  *   const map = tilemap([...]);   uses: [map],   objects: [..., ...map.objects, background]
  * The map follows CAM_X, CAM_Y (the point of the map in the middle of the stage). Functions: tools/parts/tile.js.
  * Several levels: tilemap([[...rows], [...rows]]), the smaller ones filled up with empty squares. The variable STAGE (1, 2 ...)
  * says which one is seen and walked on; find(letter) gives { x, y, stage }, find(letter, 2) those of level 2.
  */
-export function tilemap(rows, { size = 24, tiles = LOOK, scene = null, id = 'map', name = '지도' } = {}) {
+export function tilemap(rows, { size = 24, tiles = { '#': groundOf(look().name) }, floor = null, scene = null, id = 'map', name = '지도' } = {}) {
+    tiles = Object.fromEntries(Object.entries(tiles).map(([k, t]) => [k, tileOf(t, k)]));
     const several = Array.isArray(rows[0]), maps = (several ? rows : [rows]).map((m) => m.map((r) => [...r]));
     const nr = Math.max(...maps.map((m) => m.length)), nc = Math.max(...maps.flat().map((r) => r.length));
     for (const m of maps) while (m.length < nr) m.unshift([]);
@@ -420,14 +452,8 @@ export function tilemap(rows, { size = 24, tiles = LOOK, scene = null, id = 'map
     const grid = [];
     for (cells of maps) for (let r = nr - 1; r >= 0; r--) for (let c = 0; c < nc; c++) grid.push(kinds.indexOf(at(c, r)) + 1);
     if (grid.length > 5000) throw new Error(`tilemap: ${nc} x ${nr}${several ? ` x ${maps.length}판` : ''} = ${grid.length}칸 (5000칸까지)`);
-    const speck = (x, y) => { const n = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453; return n - Math.floor(n); };
-    const look = (t, x, y, c, r) => {
-        const open = at(c, r - 1) === undefined || !(at(c, r - 1) in tiles);
-        if (t.art) return t.art(x, y, open);
-        const edge = Math.max(3, Math.round(size * 0.22));
-        if (t.top && open && y < edge + (speck(Math.floor((c * size + x) / 3), 1) > 0.5 ? 2 : 0)) return mix(t.top, '#ffffff', y < 2 ? 0.25 : 0);
-        return mix(t.color, speck(Math.floor((c * size + x) / 4), Math.floor((r * size + y) / 4)) > 0.75 ? '#ffffff' : '#000000', 0.07);
-    };
+    // (beside the map and under it the ground goes on)
+    const seen = (c, r) => (r < 0 ? undefined : cells[Math.min(r, nr - 1)][Math.max(0, Math.min(nc - 1, c))]);
     // pictures of at most 480 x 270 stage units, each an object of its own
     const wide = Math.max(1, Math.floor(480 / size)), high = Math.max(1, Math.floor(270 / size));
     const objects = [], code = [];
@@ -435,25 +461,29 @@ export function tilemap(rows, { size = 24, tiles = LOOK, scene = null, id = 'map
         const w = Math.min(wide, nc - c0), h = Math.min(high, nr - r0);
         let any = false;
         for (let r = r0; r < r0 + h; r++) for (let c = c0; c < c0 + w; c++) if (at(c, r) in tiles) any = true;
-        if (!any) continue;
-        const oid = `${id}${objects.length + 1}`;
-        const art = painted('map', w * size, h * size, (x, y) => {
-            const c = c0 + Math.floor(x / size), r = r0 + Math.floor(y / size), t = tiles[at(c, r)];
-            return t ? look(t, x % size, y % size, c, r) : null;
-        }, false);
-        objects.push(sprite(oid, { name: `${name} ${objects.length + 1}`, pictures: [art], scene, visible: k === 0 }));
+        if (!any && !floor) continue;
+        const parts = [drawTiles({ at: seen, tiles, floor, c0, r0, w, h, S: size })];
+        // (squares somebody draws point by point lie in a picture of their own)
+        if (kinds.some((l) => tiles[l].art && map.slice(r0, r0 + h).some((row) => row.slice(c0, c0 + w).includes(l)))) parts.unshift(painted('map', w * size, h * size, (x, y) => {
+            const c = c0 + Math.floor(x / size), r = r0 + Math.floor(y / size);
+            return tiles[at(c, r)]?.art?.(x % size, y % size, at(c, r - 1) === undefined || !(at(c, r - 1) in tiles)) ?? null;
+        }, false));
         const mx = (c0 + w / 2) * size, my = (nr - r0 - h / 2) * size;
-        code.push(`on('${scene === null ? 'start' : 'scene'}', '${oid}', function () {
+        for (const art of parts) {
+            const oid = `${id}${objects.length + 1}`;
+            objects.push(sprite(oid, { name: `${name} ${objects.length + 1}`, pictures: [art], scene, visible: k === 0 }));
+            code.push(`on('${scene === null ? 'start' : 'scene'}', '${oid}', function () {
     for (;;) {
         goto(${mx} - CAM_X, ${my} - CAM_Y);
         if (${several ? `STAGE == ${k + 1} && ` : ''}Math.abs(x()) < ${240 + (w * size) / 2} && Math.abs(y()) < ${135 + (h * size) / 2}) { show(); } else { hide(); }
     }
 });`);
+        }
     } }
     const spots = (letter, stage = 0) => { const out = []; maps.forEach((m, k) => { if (!stage || stage === k + 1) m.forEach((row, r) => row.forEach((ch, c) => { if (ch === letter) out.push({ x: (c + 0.5) * size, y: (nr - r - 0.5) * size, c, r: nr - 1 - r, stage: k + 1 }); })); }); return out; };
     return {
         objects, find: spots, width: nc * size, height: nr * size,
-        consts: { TILE_SIZE: size, TILE_COLS: nc, TILE_ROWS: nr, MAP_W: nc * size, MAP_H: nr * size, STAGES: maps.length, ...(several ? {} : { STAGE: 1 }) },
+        consts: { ...Object.fromEntries(kinds.map((l, i) => [`TILE_${tiles[l].kind.toUpperCase()}`, i + 1]).reverse()), TILE_SIZE: size, TILE_COLS: nc, TILE_ROWS: nr, MAP_W: nc * size, MAP_H: nr * size, STAGES: maps.length, ...(several ? {} : { STAGE: 1 }) },
         data: { TILES: grid, TILE_SOLID: [0, ...kinds.map((k) => (tiles[k].solid === false ? 0 : 1))] },
         source: `${several ? 'let STAGE = 1;\n' : ''}let CAM_X = 240;\nlet CAM_Y = 135;\n${code.join('\n')}\n`,
     };

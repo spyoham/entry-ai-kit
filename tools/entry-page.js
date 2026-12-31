@@ -5,6 +5,7 @@ import { keyCode } from './builtins.mjs';
 import { STEPS, moment, BEGINS } from './steps.js';
 import { Samples } from './samples.mjs';
 import { EXP } from './runner/expdata.js';
+import { whole } from './lines.mjs';
 
 const E = window.Entry;
 const K = window.__clock;
@@ -73,7 +74,14 @@ export async function load(project, played = false) {
 }
 
 const canvas = () => document.getElementById('entryCanvas');
+/** the veils out of which new scenes come: the test clicks through them, and they are not in the pictures (as in tools/run.mjs, sheet.html) */
+const veils = () => E.container.getAllObjects().filter((o) => /^veil\d+_$/.test(o.id)).map((o) => o.entity.object).filter(Boolean);
 function picture() {
+    const on = veils().filter((v) => v.visible);
+    for (const v of on) v.visible = false;
+    try { return photo(); } finally { for (const v of on) v.visible = true; }
+}
+function photo() {
     E.stage.updateForce();
     const c = canvas();
     const small = document.createElement('canvas');
@@ -144,6 +152,7 @@ const ACTS = {
         K.base += by;
         for (const timer of [E.engine.projectTimer, E.engine.engineTimer]) for (const k of ['start', 'pauseStart']) if (timer?.[k]) timer[k] += by;
     },
+    put(id, x, y, n) { const o = E.container.getObject(id), e = n ? o?.clonedEntities[n - 1] : o?.entity; e?.setX(x); e?.setY(y); },
     set(name, value) { if (Array.isArray(value)) this._var(name, 'lists_').setArray(value.map((data) => ({ data: typeof data === 'boolean' ? Number(data) : data }))); else this._var(name, 'variables_').setValue(value); },
 };
 
@@ -159,6 +168,7 @@ class RealRun {
         const w = E.EXPANSION_BLOCK?.weather;
         if (w?.isInitialized) { w.isInitialized = false; w.init(); }        // (it asks for the day once)
         E.engine.toggleRun();
+        for (const v of veils()) v.interactive = v.mouseEnabled = false;
         clearInterval(E.engine.ticker);
         K.move((this.frame * 1000) / (E.FPS || 60));
         return this;
@@ -246,13 +256,14 @@ class RealRun {
     }
     get(name) { if (E.variableContainer.lists_.some((x) => this.nameOf(x) === name)) return this.list(name); const v = this._var(name, 'variables_').getValue(); return typeof v === 'string' && v !== '' && !Number.isNaN(Number(v)) ? Number(v) : v; }
     set(name, value) { return this._act('set', name, value); }
+    put(id, x, y, n = 0) { return this._act('put', id, x, y, n); }
     list(name) { return this._var(name, 'lists_').getArray().map((x) => plain(x.data)); }
     _entity(e, id) {
         const count = (o) => (o ? o._graphicsData?.length ?? o.geometry?.graphicsData?.length ?? o.graphics?._instructions?.length ?? o.graphics?.instructions?.length ?? 0 : 0);
         const vars = {};
         for (const v of E.variableContainer.variables_) if (v.object_ === id) { const own = e.variables?.find((x) => x.id_ === v.id_) ?? v; const n = own.getValue(); vars[this.nameOf(v).replace(/^[^$]+\$/, '')] = typeof n === 'string' && n !== '' && !Number.isNaN(Number(n)) ? Number(n) : n; }
         return { id, x: round(e.getX()), y: round(e.getY()), visible: e.getVisible(), size: round(e.getSize()), rotation: round(e.getRotation()), direction: round(e.getDirection()), costume: e.picture?.name ?? null,
-            text: e.getText?.() ?? '', says: e.dialog?.message_ ?? null, strokes: count(e.brush?.shape ?? e.shape), fills: Math.max(count(e.paint?.shape ?? e.paintShape), ...(e.paintShapes ?? []).map(count)), stamps: e.stamps?.length ?? 0, vars };
+            text: e.getLineBreak?.() ? whole(e.getText(), e.getWidth(), e.getHeight(), e.getFontSize()) : e.getText?.() ?? '', says: e.dialog?.message_ ?? null, strokes: count(e.brush?.shape ?? e.shape), fills: Math.max(count(e.paint?.shape ?? e.paintShape), ...(e.paintShapes ?? []).map(count)), stamps: e.stamps?.length ?? 0, vars };
     }
     object(id) {
         const o = E.container.getObject(id);

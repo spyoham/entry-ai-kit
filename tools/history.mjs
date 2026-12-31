@@ -75,6 +75,18 @@ export function keep(dir, { end = '', note = '' } = {}) {
     } catch { return 0; }           // (a full disk must not stop the work)
 }
 
+/** how many states of a work passed its check, whether the last of them is what is there now, and how many lines (the test left out) are not as in the first of them */
+export function passes(dir) {
+    const log = readLog(homeOf(dir)), good = log.filter((x) => x.end === '통과'), files = filesOf(dir);
+    const same = (x) => x && JSON.stringify(Object.entries(x.files).sort()) === JSON.stringify(Object.entries(files).map(([n, b]) => [n, sha(b)]).sort());
+    let changed = 0;
+    if (good.length && good.length < 3) try {
+        const then = good[0].files, home = homeOf(dir);
+        for (const f of new Set([...Object.keys(then), ...Object.keys(files)])) if (TEXT.test(f) && f !== 'test.mjs' && !(files[f] && sha(files[f]) === then[f])) changed += difference(then[f] ? linesOf(bytesOf(home, then[f])) : [], files[f] ? linesOf(files[f]) : []).filter(([s]) => s !== ' ').length;
+    } catch { changed = Infinity; }
+    return { count: good.length, now: same(good.at(-1)), changed };
+}
+
 const known = (home, n) => { const x = readLog(home).find((s) => s.n === n); if (!x) throw new Error(`${n}번은 없습니다: 번호 없이 돌리면 목록이 나옵니다`); return x; };
 
 /** Brings a state back. -> the names of the files that were written or removed */

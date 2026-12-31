@@ -37,6 +37,23 @@ const TRY = {
         t.frames(30);
         same(t.list('PX'), now, '멈춤');
     } },
+    쏘기: { objects: ["sprite('hero', { y: -100, pictures: [pic.circle(30, '#0ff')] })", dot('shot'), dot('foe'), "sprite('boss', { visible: false, pictures: [pic.circle(90, '#f0f', { name: '보통' }), pic.circle(90, '#f00', { name: '화남' })] })", dot('fire'), "hud([{ bar: 'bossHp', max: 30, label: '보스', when: 'bossHp > 0' }], { y: 86 })", back()], test: (t, same) => {
+        // goes after the nearest foe and shoots, like a person
+        const aim = (id) => { const h = t.object('hero'), all = id === 'boss' ? [t.object('boss')] : t.object('foe').clones; const s = all.slice().sort((a, b) => a.y - b.y)[0]; const keys = ['space']; if (s && Math.abs(s.x - h.x) > 8) keys.push(s.x < h.x ? 'left' : 'right'); t.hold(...keys).frames(1); };
+        for (let i = 0; i < 470; i++) aim('foe');
+        same(t.get('score') >= 60, true, '적을 쓰러뜨림 ' + t.get('score'));
+        same([t.object('hud1').visible, t.object('hud1_plate').visible], [false, false], '보스 전에는 막대가 없음');
+        for (let i = 0; i < 500 && t.get('bossHp') === 0; i++) aim('foe');
+        same([t.get('bossHp'), Math.max(...t.list('FOE_HP'))], [30, 30], '보스의 힘');
+        t.set('lives', 99);
+        for (let i = 0; i < 40; i++) aim('boss');
+        same([t.object('hud1').visible, t.object('hud1_plate').visible], [true, true], '보스의 막대');
+        for (let i = 0; i < 1500 && t.get('bossHp') > 0; i++) aim('boss');
+        const was = t.get('score');
+        t.hold().frames(90);
+        same([t.get('bossHp'), t.object('boss').visible, t.object('hud1_plate').visible, t.get('score') - was], [0, false, false, 300], '보스를 쓰러뜨림');
+        same([t.get('lives') < 99, t.list('FOE_HP').every((v) => v === -1)], [true, true], '맞은 목숨, 빈 자리 ' + t.get('lives') + ' ' + t.list('FOE_HP'));
+    } },
     물리: { objects: [dot('ball'), back()], test: (t, same) => {
         let high = -999;
         for (let i = 0; i < 20; i++) {
@@ -145,7 +162,7 @@ export async function checkRecipes() {
                 if (kind !== 'tune') main = code;
                 fs.writeFileSync(path.join(dir, 'main.js'), `${main}\n${o.more ?? ''}\n`);
                 if (whole) { fs.writeFileSync(path.join(dir, 'work.mjs'), whole.replace("'../../tools/kit.mjs'", JSON.stringify(KIT))); whole = ''; }
-                else fs.writeFileSync(path.join(dir, 'work.mjs'), `import { sprite, textBox, pic, notes } from ${JSON.stringify(KIT)};\nexport default { name: 'x', scenes: ${JSON.stringify(o.scenes ?? ['장면 1'])}, people: ${JSON.stringify(o.people ?? {})}, objects: [${o.objects.join(', ')}] };\n`);
+                else fs.writeFileSync(path.join(dir, 'work.mjs'), `import { sprite, textBox, pic, notes, hud } from ${JSON.stringify(KIT)};\nexport default { name: 'x', scenes: ${JSON.stringify(o.scenes ?? ['장면 1'])}, people: ${JSON.stringify(o.people ?? {})}, objects: [${o.objects.join(', ')}] };\n`);
                 const built = await buildWork(dir, { out: path.join(dir, 'x.ent') });
                 const run = new Run(await loadEnt(built.file), { trace: true });
                 if (kind === 'tune') {

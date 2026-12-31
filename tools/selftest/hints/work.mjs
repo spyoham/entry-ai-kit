@@ -25,16 +25,21 @@ export default {
         // (one that code moves stays where it is: 'lost' is hidden behind it)
         sprite('mover', { pictures: [pic.rect(480, 270, '#20243a')] }),
         sprite('lost', { pictures: [pic.circle(40, '#e63946')] }),
-        // the second scene: a ball behind half of a text, someone in front of a plate, a question over what is to be read
+        // the second scene: a button over the last letter of a text, and over the edge of another; a ball behind half of a text, someone in front of a plate, a question over what is to be read
+        button('lidded', { scene: '둘째', text: '하', x: -160, y: 118, width: 40, height: 24, sound: false }),
+        button('beside', { scene: '둘째', text: '둘', x: -132, y: 118, width: 40, height: 24, sound: false }),
+        textBox('covered', { scene: '둘째', text: '끝 글자가 가려진 글', x: -232, y: 118, fontSize: 12, align: 'left', color: '#ffffff' }),
         textBox('score', { scene: '둘째', text: '점수와 남은 시간', x: 30, y: 105, fontSize: 16, color: '#ffffff' }),
         textBox('line', { scene: '둘째', text: '공이 뒤에 걸친 글', x: 90, y: 60, fontSize: 18, color: '#ffffff' }),
         textBox('foot', { scene: '둘째', text: '아래쪽 설명', y: -92, fontSize: 16, color: '#ffffff' }),
         textBox('fine', { scene: '둘째', text: '판 위의 글', x: 120, y: 10, fontSize: 16, color: '#ffffff' }),
-        // a plate that would hide its text for good (the build puts it behind), one too short for its text, a button over the edge,
+        // a plate that would hide its text for good (the build puts it behind), one too short for what is written later, a button over the edge,
         // letters that fall (a clone) under the bubble
         sprite('cover', { scene: '둘째', x: 150, y: -60, pictures: [pic.panel(130, 26, { color: '#1b1b3a' })] }),
         textBox('found', { scene: '둘째', text: '판이 앞에 온 글', x: 150, y: -59, fontSize: 14, color: '#ffffff' }),
-        textBox('wider', { scene: '둘째', text: '판보다 훨씬 넓은 글입니다', x: 110, y: -125, fontSize: 14, color: '#ffffff', plate: 90 }),
+        textBox('wider', { scene: '둘째', text: '좁은 글', x: 110, y: -125, fontSize: 14, color: '#ffffff', plate: 90 }),
+        textBox('beyond', { scene: '둘째', text: '오른쪽으로 나간 글', x: 205, y: 84, fontSize: 14, color: '#ffffff' }),
+        textBox('edge', { scene: '둘째', text: '아래', x: 0, y: -125, fontSize: 14, color: '#ffffff', plate: { width: 60, height: 34, color: '#1b1b3a' } }),
         button('cutoff', { scene: '둘째', text: '잘린 단추', x: -205, y: -122, width: 110, height: 24, sound: false }),
         textBox('letter', { scene: '둘째', text: '떨어지는 글', fontSize: 14, color: '#ffffff', visible: false }),
         sprite('asker', { scene: '둘째', x: -60, y: 45, pictures: [pic.circle(30, '#ffd166')] }),

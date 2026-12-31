@@ -8,23 +8,36 @@ import { pic, model } from '../kit.mjs';
 import { Run } from '../run.mjs';
 import { EXTRAS } from '../extras.mjs';
 import { readChanges } from '../edit.mjs';
+import { THEMES } from '../theme.mjs';
+import { KINDS } from '../scenery.mjs';
+import { THING_NAMES } from '../things.mjs';
+import { ANIMALS } from '../animals.mjs';
+import { AIRS } from '../screens.mjs';
 
 export function checkGuide() {
     const text = fs.readFileSync(path.join(ROOT, 'AGENTS.md'), 'utf8');
     const bad = [];
+    // (Codex cuts off what is beyond 32 KiB without a word; Claude Code shows at most 30,000 bytes of what a command prints, a
+    // Korean letter is three of them, and AIs like to print it together with the list of the files, which takes about a thousand)
+    if (Buffer.byteLength(text) > 28900) bad.push(`${Buffer.byteLength(text)} 바이트: 28,900 을 넘기면 파일 목록과 함께 찍을 때 한 번에 다 읽지 못하는 도구가 있음`);
     const has = (n) => new RegExp(`(?<![\\w$])${n}(?![\\w$])`).test(text);
     const unsaid = ['stretchW', 'stretchH'];            // (they add to the size it has now, so that they drift: stretchTo is told instead)
     const rest = fs.readFileSync(path.join(ROOT, 'docs/10-그-밖의-블록.md'), 'utf8');        // (what is seldom used is told there)
     // (the camera, the rooms seen from inside, going with music: AGENTS.md only names the word to look up)
     const second = fs.readFileSync(path.join(ROOT, 'docs/02-내장-함수.md'), 'utf8'), told = (n) => second.includes('`' + n + '(');
-    for (const [n, b] of Object.entries(BUILTINS)) if (b.soft ? !rest.includes('`' + n + '(') : !has(n) && !unsaid.includes(n)) bad.push(`내장 함수 ${n} 이 없음`);
-    for (const [n, p] of partIndex()) if (p.kind === 'function' && p.file !== '3d.js' && !/^(tileTry|tileStep|fpEdge|fpWall|fpWalls|landPass|landRow|landBehind|landPoints|landTree)$/.test(n) && !(/^(camera|time|rooms|land)\.js$/.test(p.file) ? told : has)(n)) bad.push(`부품 ${n} 이 없음`);
-    for (const n of Object.keys(pic)) if (n !== 'blank' && !text.includes(`pic.${n}(`)) bad.push(`pic.${n} 이 없음`);
-    for (const n of Object.keys(JSON.parse(fs.readFileSync(path.join(ROOT, 'tools/sfx/list.json'), 'utf8')))) if (!has(n)) bad.push(`소리 ${n} 이 없음`);
-    for (const n of [...Object.keys(EXTRAS), 'sprite', 'textBox', 'button', 'slider', 'row', 'graph', 'tilemap', 'views']) if (!text.includes(`${n}(`)) bad.push(`부품 ${n} 이 없음`);
+    // (seldom needed: help.mjs finds them)
+    const seldom = new Set('objectClicked hideAnswer timerHide costumeIndex volumeNow turnDirection prevCostume resetSize flipX flipY think changePenSize soundSpeed prevScene stopThread stopOthers stopObject varShow varHide listShow listHide frac str countOf upper lower reverse bool hypot sign trunc cbrt log2 log10 expo pow gcd lcm isPrime root direction distanceTo setDirection bounce append changeVolume nextScene stopAll sqr'.split(' '));
+    for (const n of seldom) if (!told(n) && !new RegExp(`(?<!\\w)${n}(?!\\w)`).test(second)) bad.push(`docs/02 에 ${n} 이 없음`);
+    for (const [n, b] of Object.entries(BUILTINS)) if (seldom.has(n)) continue; else if (b.soft ? !rest.includes('`' + n + '(') : !has(n) && !unsaid.includes(n)) bad.push(`내장 함수 ${n} 이 없음`);
+    for (const [n, p] of partIndex()) if (p.kind === 'function' && p.file !== '3d.js' && !seldom.has(n) && !/^(tileTry|tileStep|fpEdge|fpWall|fpWalls|landPass|landRow|landBehind|landPoints|landTree)$/.test(n) && !(/^(camera|time|rooms|land)\.js$/.test(p.file) ? told : has)(n)) bad.push(`부품 ${n} 이 없음`);
+    const third = fs.readFileSync(path.join(ROOT, 'docs/03-작품-구성.md'), 'utf8'), rare = ['ring', 'star', 'gradient', 'layers', 'paint'];
+    for (const n of Object.keys(pic)) if (n !== 'blank' && !(rare.includes(n) ? third : text).includes(`pic.${n}(`)) bad.push(`pic.${n} 이 없음`);
+    for (const n of Object.keys(JSON.parse(fs.readFileSync(path.join(ROOT, 'tools/sfx/list.json'), 'utf8')))) if (!has(n.replace(/^bgm_/, ''))) bad.push(`소리 ${n} 이 없음`);
+    for (const n of [...Object.keys(EXTRAS), 'sprite', 'textBox', 'button', 'slider', 'row', 'graph', 'tilemap', 'views', 'theme', 'title', 'hud', 'ambient']) if (!text.includes(`${n}(`)) bad.push(`부품 ${n} 이 없음`);
+    for (const [what, names] of [['theme', Object.keys(THEMES)], ['pic.scene', KINDS], ['pic.thing', THING_NAMES], ['pic.animal', ANIMALS], ['ambient', AIRS]]) for (const n of names) if (!has(n)) bad.push(`${what}: ${n} 이 없음`);
     const about3d = fs.readFileSync(path.join(ROOT, 'docs/07-3D.md'), 'utf8');
     for (const n of Object.keys(model)) if (!['Model', 'actor'].includes(n) && !new RegExp(`(?<!\\w)${n}(?!\\w)`).test(about3d)) bad.push(`docs/07: model.${n} 이 없음`);
-    for (const n of Object.getOwnPropertyNames(Run.prototype)) if (!/^(_.*|constructor|begin|look|hints|uneven|explained|back|play|summary|errors|frame|running|ran|missing|server|forFaster)$/.test(n) && !text.includes(`t.${n}(`)) bad.push(`t.${n} 이 없음`);
+    for (const n of Object.getOwnPropertyNames(Run.prototype)) if (!/^(_.*|constructor|begin|look|hints|uneven|stale|explained|entered|back|play|summary|state|errors|frame|running|ran|missing|server|forFaster)$/.test(n) && !text.includes(`t.${n}(`)) bad.push(`t.${n} 이 없음`);
     // the lists of functions: `name(...)` must be there
     const lists = text.slice(text.indexOf('**Built in**'), text.indexOf('## work.mjs'));
     for (const [, n] of lists.matchAll(/`(\w+)\(/g)) if (!Object.hasOwn(BUILTINS, n) && !partIndex().has(n) && !Object.hasOwn(EXTRAS, n) && n !== 'tilemap') bad.push(`없는 함수 ${n} 이 적혀 있음`);

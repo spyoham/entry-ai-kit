@@ -16,8 +16,11 @@ import { Run } from './run.mjs';
 import { openBrowser, letGo } from './browser.mjs';
 import { serve } from './preview.mjs';
 import { wild } from './wild.mjs';
+import { livelyHints } from './lively.mjs';
+import { draftNote } from './draft.mjs';
 import { SHAPES } from './blocks.mjs';
-import { keep } from './history.mjs';
+import { withCounter } from './cost.mjs';
+import { keep, passes } from './history.mjs';
 export { Run } from './run.mjs';
 export { KEYS, keyCode } from './builtins.mjs';
 
@@ -53,6 +56,19 @@ function unused(built, r, w) {
     const never = r.all.filter((n) => !r.ran.includes(n) && !w.ran.has(n) && own(n) && !n.startsWith('on(…') && !(n.startsWith("on('scene'") && r.all.includes(n.replace("'scene'", "'start'"))));
     return never.length ? [`시험에서도 마구 눌러 보기에서도 한 번도 돌지 않은 코드: ${never.slice(0, 8).join(' · ')}${never.length > 8 ? ` … (${never.length}곳)` : ''} (부르는 곳이 있는지 보고, 있으면 test.mjs 가 거기까지 가게 합니다)`] : [];
 }
+/** ifs whose inside was entered neither in the test nor in the random play: a mistake in there is found by nobody */
+function untried(built, r, w) {
+    if (built.work.asIs) return [];
+    const { forks, names } = withCounter(built.project), ran = new Set([...r.entered, ...w.entered]), begun = new Set([...r.ran, ...w.ran]), places = new Map();
+    for (const f of forks) {
+        // (of ifs in each other the outer one is told)
+        if (!built.ifs.has(f.at) || ran.has(f.block) || !begun.has(names[f.owner]) || (f.up >= 0 && !ran.has(forks[f.up].block))) continue;
+        const [place, text] = (built.lineOf(f.block) ?? '').split(/ {2}(.*)/);
+        if (/^(main|[\w-]+)\.js:/.test(place) && /\b(if|else|switch|case|default)\b/.test(built.lineOf(f.at) ?? '')) places.set(place, text);
+    }
+    const list = [...places].map(([place, text]) => `${place}  ${text}`);
+    return list.length ? [`한 번도 지나가지 않은 곳 (시험에서도 마구 눌러 보기에서도; 틀려 있어도 모름). 이기는 길, 지는 길, 물건마다 test.mjs 가 한 번은 지나가게 합니다. t.set('lives', 1) 로 값을, t.put('hero', x, y) 로 자리를 바꾸면 빠름:\n    ${list.slice(0, 6).join('\n    ')}${list.length > 6 ? `\n    … (${list.length}곳)` : ''}`] : [];
+}
 /** a work that makes no sound at all */
 const silent = (built) => (built.stats.blocks > 60 && !built.project.objects.some((o) => o.sprite.sounds.length) ? ["소리가 하나도 없음: 누를 때, 맞을 때, 끝날 때 sound('click') sound('coin') sound('win') … (적기만 하면 들어감)"] : []);
 
@@ -72,7 +88,7 @@ async function withPictures(built, testFile, { frames, seed, all, quiet, plays, 
         page.on('pageerror', (e) => problems.push(e.message));
         await page.goto(base + '/sheet.html');
         await page.waitForFunction(() => window.runTest, null, { timeout: 15000 });
-        const r = await page.evaluate((o) => window.runTest(o), { test: !!testFile, frames, seed, all, quiet, plays, added, names: built.names, tessvm: !!built.work.options?.tessvm });
+        const r = await page.evaluate((o) => window.runTest(o), { test: !!testFile, frames, seed, all, quiet, plays, added, names: built.names, watch: built.watch, tessvm: !!built.work.options?.tessvm });
         if (r.shots) {
             r.picture = path.join(ROOT, 'out', built.id + '.png');
             await page.locator('#sheet').screenshot({ path: r.picture });
@@ -117,10 +133,11 @@ if (process.argv[1] && import.meta.url === url.pathToFileURL(path.resolve(proces
     if (r.why !== undefined) {
         if (r.why) console.log(`그림 없이 확인합니다: ${r.why}`);
         let run;
-        try { run = new Run(await loadEnt(built.file), { seed: o.seed, tessvm: !!built.work.options?.tessvm, names: built.names, plays: o.plays, searching: !o.plays }); } catch (e) { console.error('실행 준비 실패: ' + (e.stack || e.message)); process.exit(1); }
+        try { run = new Run(await loadEnt(built.file), { seed: o.seed, tessvm: !!built.work.options?.tessvm, names: built.names, watch: built.watch, plays: o.plays, searching: !o.plays }); } catch (e) { console.error('실행 준비 실패: ' + (e.stack || e.message)); process.exit(1); }
+        run.tell = o;
         let testError = null;
         if (testFile) { try { await (await import(url.pathToFileURL(testFile).href)).default(run); } catch (e) { testError = e.stack || e.message; } } else run.frames(o.frames);
-        r = { summary: run.summary(o), unknown: [...new Set(run.vm.unknown.map(([t]) => t))], errors: run.errors, failed: run.failed, missing: run.missing, hints: run.hints, testError, ran: run.ran, all: run.costOf.map((c) => c.name) };
+        r = { summary: run.summary(o), unknown: [...new Set(run.vm.unknown.map(([t]) => t))], errors: run.errors, failed: run.failed, missing: run.missing, lively: run.lively?.told, hints: run.hints, testError, ran: run.ran, all: run.costOf.map((c) => c.name), entered: run.entered };
     }
     if (r.errors.length) { const told = await lines(built, testFile, o); if (told.length) r.errors = told; }
     const w = args.includes('--fast') || r.errors.length ? null : await wild(built, () => loadEnt(built.file));
@@ -139,12 +156,18 @@ if (process.argv[1] && import.meta.url === url.pathToFileURL(path.resolve(proces
     tell('시험 실패:', r.failed);
     tell("없는 소리를 냄 (엔트리에서는 아무 소리도 안 납니다): 이름을 고치거나 work.mjs 에서 그 오브젝트에 sounds: notes('C4', 'B5') 처럼 줍니다", r.missing);
     if (w && r.missing.length) w.problems = w.problems.filter((p) => !p.startsWith('없는 소리'));
-    if (w) { if (w.problems.length) tell('마구 눌러 보다가 멈춤 (사람이 해도 이렇게 될 수 있습니다):', w.problems); else console.log(`마구 눌러 보기: ${w.seconds}초씩 ${w.plays}번, 멈추지 않음`); r.hints.push(...w.hints, ...unused(built, r, w), ...silent(built)); }
+    if (w) { if (w.problems.length) tell('마구 눌러 보다가 멈춤 (사람이 해도 이렇게 될 수 있습니다):', w.problems); else console.log(`마구 눌러 보기: ${w.seconds}초씩 ${w.plays}번, 멈추지 않음`); r.hints.push(...w.hints.filter((h) => !r.hints.includes(h)), ...unused(built, r, w), ...untried(built, r, w), ...silent(built)); }
+    // (a list written as in other languages, with a place 0 that is not used)
+    if (r.failed.length || r.testError) for (const v of built.project.variables) if (v.variableType === 'list' && v.array.length > 2 && ['0', ''].includes(String(v.array[0].data)) && v.array.slice(1).every((x) => !['0', ''].includes(String(x.data))) && !built.quiet.includes(built.names[v.id] ?? v.name)) { const n = built.names[v.id] ?? v.name; r.hints.unshift(`리스트 ${n}: 첫 항목이 ${JSON.stringify(v.array[0].data)} 입니다. 리스트는 1번부터라 ${n}[1] 이 그것입니다: 0번 칸으로 넣은 것이면 지웁니다`); }
+    if (built.watch) r.hints.push(...livelyHints(built.watch, [r.lively, ...(w?.lively ?? [])]));
     if (r.hints.length) console.log('볼 것 (틀린 것은 아닐 수 있음):\n  ' + r.hints.join('\n  '));
     if (args.includes('--fast')) console.log('그림은 찍지 않았습니다 (--fast): out 의 그림은 예전 것입니다');
-    if (r.picture) console.log(`그림 ${r.shots}장: ${path.relative(process.cwd(), r.picture)}`);
+    // (the whole path: what opens a picture wants it so)
+    if (r.picture) console.log(`그림 ${r.shots}장: ${r.picture.replaceAll('\\', '/')}`);
     const end = bad ? '결과: 실패' : '결과: 통과' + (testFile ? '' : ' (오류 없이 돌았습니다. 동작까지 확인하려면 test.mjs 를 씁니다)');
     console.log(end);
+    const inside = path.relative(path.join(ROOT, 'works'), built.dir), note = bad || args.includes('--fast') || inside.startsWith('..') || path.isAbsolute(inside) ? null : (({ count, changed }) => draftNote(built, count, !!r.picture, changed))(passes(built.dir));
+    if (note) console.log(note);
     remember(built.dir, bad ? '실패' : '통과');
     if (sign) { fs.mkdirSync(path.dirname(last), { recursive: true }); fs.writeFileSync(last, JSON.stringify({ sign, bad, end, files: [built.file, r.picture].filter(Boolean) })); }
     process.exit(bad ? 1 : 0);

@@ -11,7 +11,9 @@ import { packEnt } from './pack.mjs';
 import { partsFor } from './parts.mjs';
 import { expandLists } from './lists.mjs';
 import { extrasFor } from './extras.mjs';
-import { scan, giveSounds, platesBehind, backgroundsBehind, turnSideways } from './scan.mjs';
+import { toWatch } from './lively.mjs';
+import { forget, remarks, look } from './theme.mjs';
+import { breakTexts, scan, giveSounds, platesBehind, backgroundsBehind, turnSideways } from './scan.mjs';
 import { letGo } from './browser.mjs';
 import { packModels, readySound, readyNames, sprite, pic } from './kit.mjs';
 import { drawSvgs, svgPicture, DENSITY } from './svg.mjs';
@@ -27,6 +29,22 @@ export class BuildError extends Error {}
 const NO_MODELS = Object.fromEntries(['mesh', 'meshTurned', 'actor', 'actorPose'].map((f) => [f, { index: 0, names: {}, what: '모델' }]));
 const TOLD = 12;            // more mistakes than this are counted, not listed
 
+/** the length of an mp3 in seconds, from the heads of its frames (Entry waits for that long in soundWait) */
+export function mp3Duration(buf) {
+    const RATES = { 3: [44100, 48000, 32000], 2: [22050, 24000, 16000], 0: [11025, 12000, 8000] };         // (3: MPEG 1, 2: MPEG 2, 0: MPEG 2.5)
+    const ONE = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320], TWO = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
+    let at = buf.toString('latin1', 0, 3) === 'ID3' ? 10 + ((buf[6] & 127) << 21) + ((buf[7] & 127) << 14) + ((buf[8] & 127) << 7) + (buf[9] & 127) : 0, seconds = 0, lost = 0;
+    while (at + 4 <= buf.length && lost < 4096) {
+        const version = (buf[at + 1] >> 3) & 3, layer = (buf[at + 1] >> 1) & 3, kbps = (version === 3 ? ONE : TWO)[buf[at + 2] >> 4], rate = RATES[version]?.[(buf[at + 2] >> 2) & 3];
+        if (buf[at] !== 255 || (buf[at + 1] & 224) !== 224 || layer !== 1 || !kbps || !rate) { at++; lost++; continue; }
+        const samples = version === 3 ? 1152 : 576, long = Math.floor((samples / 8) * kbps * 1000 / rate) + ((buf[at + 2] >> 1) & 1);
+        // (the first frame may only tell about the others)
+        if (!(seconds === 0 && /Xing|Info/.test(buf.toString('latin1', at, at + 60)))) seconds += samples / rate;
+        at += long;
+        lost = 0;
+    }
+    return Math.round(seconds * 100) / 100;
+}
 function wavDuration(buf) {
     if (buf.length < 44 || buf.toString('ascii', 0, 4) !== 'RIFF') return 0;
     const byteRate = buf.readUInt32LE(28);
@@ -50,11 +68,18 @@ export function workDir(arg) {
     return dir;
 }
 
-/** { file, project, stats, warnings } - throws BuildError with a message that says where */
-export async function buildWork(arg, { out } = {}) {
+let before = Promise.resolve();
+/**
+ * { file, project, stats, warnings } - throws BuildError with a message that says where.
+ * One work after the other: theme(...) holds for the one that is built now
+ */
+export function buildWork(arg, options) { const mine = before.then(() => build(arg, options)); before = mine.catch(() => {}); return mine; }
+
+async function build(arg, { out } = {}) {
     const dir = workDir(arg);
     const id = path.basename(dir);
     let mod;
+    forget();
     try { mod = await import(url.pathToFileURL(path.join(dir, 'work.mjs')).href + '?t=' + Date.now()); } catch (e) {
         const at = /work\.mjs[^:\n]*:(\d+)/.exec(e.stack ?? '');
         throw new BuildError(`work.mjs${at ? ':' + at[1] : ''} ${e.name}: ${e.message}`);
@@ -62,7 +87,9 @@ export async function buildWork(arg, { out } = {}) {
     // (objects: lists in the list are fine: slider(...) gives several)
     const work = mod.default && Array.isArray(mod.default.objects) ? { ...mod.default, objects: mod.default.objects.flat(Infinity) } : mod.default;
     if (!work || !Array.isArray(work.objects) || !work.objects.length) throw new BuildError('work.mjs: export default { name, sources, objects: [...] } 가 필요합니다');
-    const warnings = [];
+    // (hud, ambient … that say no scene: the one after the title)
+    for (const o of work.objects) if (o?.play && o.scene === null) o.scene = work.scenes?.[1] ?? null;
+    const warnings = remarks().map((t) => 'work.mjs: ' + t);
     const wrong = [];               // all the mistakes found, told together
     // thumbnail: a picture in front of the first scene that is seen only while the work is stopped (what the site takes as its thumbnail)
     if (work.thumbnail) {
@@ -112,19 +139,30 @@ export async function buildWork(arg, { out } = {}) {
     if (wrong.length) throw new BuildError(wrong.join('\n'));
     const attached = line;           // (what comes from here on is not the work's own code)
     // burst(...), talk(...): their objects and code
-    let extra;
+    let extra, mine = [];       // mine: the objects as the work lists them
     const asides = [];          // [{ node, message }]
     try {
         const found = scan(text, { ...data, ...consts });
-        extra = extrasFor(found, work);
+        mine = work.objects.slice();
+        // (a sun of its own under a sky that has one)
+        const sun = mine.find((o) => o?.kind === 'sprite' && !o.source && (/^(sun|moon|해|태양|달)$/i.test(o.id) || (o.pictures.length && o.pictures.every((p) => /^(sun|moon)$/.test(p.name)))) && mine.some((b) => b?.scene === o.scene && b.pictures?.some((p) => p.shines)));
+        if (sun) warnings.push(`work.mjs: 배경(pic.scene)의 하늘에 해나 달이 이미 있어 '${sun.id}' 와 함께 둘로 보임: 배경에 { sun: false }`);
+        // (behind the title: the place where the work happens, when it has a ready-made one)
+        const front = mine.find((o) => o?.world !== undefined && o.world !== null), first = (work.scenes ?? [])[0] ?? null;
+        const place = front && mine.findLast((o) => o?.kind === 'sprite' && o.pictures[0]?.place && (o.scene ?? first) !== (front.scene ?? first) && (!front.world || o.scene === front.world));
+        if (place) front.pictures = [{ ...place.pictures[0] }];
+        extra = extrasFor(found, work, { ...data, ...consts });
+        // (the box of talk: narrower when it has faces, see talkScene in extras.mjs)
+        if (!work.asIs) text = breakTexts(text, found, Object.fromEntries(mine.filter((o) => o?.kind === 'textBox' && o.entity.lineBreak).map((o) => [o.id, [o.entity.width, o.entity.height, o.entity.fontSize]])), [Object.keys(work.people ?? {}).length ? 340 : 424, 58, 16]);
         asides.push(...extra.asides, ...giveSounds(found, work.objects, { ready: readySound, names: readyNames(), data: { ...data, ...consts } }));
         turnSideways(found, work.objects);
         const scene1 = (work.scenes ?? ['장면 1'])[0], twice = [...new Map(found.frames.map((n) => [n.loc.start.line, n])).values()];
         if (!work.asIs) warnings.push(...backgroundsBehind(work.objects, found, scene1), ...platesBehind(work.objects, found, scene1));
         if (twice.length) asides.push({ node: twice[0], message: `for (;;) 는 한 바퀴마다 저절로 한 프레임을 쉬므로 그 끝의 nextFrame() 은 빼고 만들었습니다 (${twice.length}곳: 있으면 두 프레임에 한 바퀴). 고칠 것은 없습니다` });
     } catch (e) { throw new BuildError(e.message); }
-    if (extra.source) {
-        work.objects = [...extra.objects, ...work.objects];
+    if (extra.source || extra.objects.length) {
+        const cover = work.objects[0]?.id === 'thumbnail_' ? 1 : 0;         // (stays in front)
+        work.objects.splice(cover, 0, ...extra.objects);
         Object.assign(data, extra.data);
         starts.push({ file: '(효과와 말 상자)', line });
         text += extra.source;
@@ -176,7 +214,7 @@ export async function buildWork(arg, { out } = {}) {
     const info = Object.fromEntries(work.objects.map((o) => [o.id, { kind: o.kind, clear: o.kind === 'textBox' && o.entity.bgColor === 'transparent' && !extra.objects.includes(o), scene: o.scene ?? sceneNames[0], first: (o.scene ?? sceneNames[0]) === sceneNames[0], pictures: o.pictures.map((p) => p.name), sounds: o.sounds.map((s) => s.name), soundIds: Object.fromEntries(o.sounds.map((s, i) => [s.name, soundIds[o.id][i]])) }]));
     let prog;
     try {
-        prog = compileProgram([expanded], { asIs: !!work.asIs, speed: work.speed ?? 60, blankLists: Object.keys(data).filter((l) => data[l].includes('')), data: { ...data, ...consts }, loose: [...Object.keys(work.range ?? {}), ...(work.shared ?? []), ...(work.realtime ?? [])], consts, objects: ids, scenes: sceneOf, info, tables: tables.known, names: work.names, nameArgs: { ...(models?.nameArgs ?? NO_MODELS), turnTo: { index: 0, names: viewed, what: 'views(...) 그림을 가진 오브젝트' } }, nameOf: (o) => work.objects.find((x) => x.id === o)?.name ?? o, ...(work.options ?? {}) });
+        prog = compileProgram([expanded], { asIs: !!work.asIs, opener: extra.opener, through: extra.through, speed: work.speed ?? 60, blankLists: Object.keys(data).filter((l) => data[l].includes('')), data: { ...data, ...consts }, loose: [...Object.keys(work.range ?? {}), ...(work.shared ?? []), ...(work.realtime ?? [])], consts, objects: ids, scenes: sceneOf, info, tables: tables.known, names: work.names, nameArgs: { ...(models?.nameArgs ?? NO_MODELS), turnTo: { index: 0, names: viewed, what: 'views(...) 그림을 가진 오브젝트' } }, nameOf: (o) => work.objects.find((x) => x.id === o)?.name ?? o, ...(work.options ?? {}) });
     } catch (e) {
         if (!(e instanceof CompileErrors)) throw new BuildError('컴파일: ' + e.message + (process.env.EJS_DEBUG ? '\n' + e.stack : ''));
         const lines = expanded.split('\n');
@@ -187,6 +225,9 @@ export async function buildWork(arg, { out } = {}) {
 
     // ---- data put into lists, variables shown on the stage
     for (const w of prog.warnings) warnings.push(`${whereIs(w.line)} ${w.message}`);
+    // (one line for all of them: nothing has to be done)
+    const later = prog.later.filter((l) => l.line < attached);
+    if (later.length) warnings.push(`${whereIs(later[0].line)} 장면이 시작되면 objects 의 앞에 있는 것부터 코드가 돕니다. ${[...new Set(later.map((l) => `'${l.object}'`))].slice(0, 6).join(', ')} 은(는) ${[...new Set(later.flatMap((l) => l.names))].slice(0, 5).join(', ')} 을(를) '${later[0].by}' 이(가) 새로 정하기 전에 쓰게 되어, 한 프레임 늦게 시작하게 만들었습니다. 고칠 것은 없습니다`);
     for (const a of asides) warnings.push(`${whereIs(a.node.loc?.start.line ?? 1)} ${a.message}`);
     for (const [name, items] of Object.entries(data)) {
         const v = prog.variables.find((x) => x.variableType === 'list' && (prog.ownNames[x.id] ?? x.name) === name);
@@ -246,7 +287,7 @@ export async function buildWork(arg, { out } = {}) {
             const ext = path.extname(s.file).slice(1).toLowerCase();
             if (ext !== 'wav' && ext !== 'mp3') throw new BuildError(`오브젝트 '${o.id}': 소리는 wav 나 mp3 입니다 (${s.file})`);
             if (ext === 'wav') warnings.push(`오브젝트 '${o.id}': ${s.file} — 엔트리 사이트에서는 wav 가 소리 나지 않을 수 있습니다. mp3 로 바꿔 넣거나 sfx('jump') 같은 키트의 효과음을 씁니다`);
-            return { id: soundIds[o.id][n], name: s.name, buf, ext, duration: s.duration ?? (ext === 'wav' ? wavDuration(buf) : 0) ?? 1 };
+            return { id: soundIds[o.id][n], name: s.name, buf, ext, duration: s.duration ?? ((ext === 'wav' ? wavDuration(buf) : mp3Duration(buf)) || 1) };
         });
         return {
             id: o.id, name: o.name, objectType: o.kind === 'textBox' ? 'textBox' : 'sprite', rotateMethod: o.rotateMethod, text: o.text,
@@ -268,7 +309,9 @@ export async function buildWork(arg, { out } = {}) {
     /** the line a block comes from: 'main.js:12  the line' */
     const code = expanded.split('\n');
     const lineOf = (block) => { const n = prog.blockLines[block]; return n ? `${whereIs(n)}  ${short((code[n - 1] ?? '').trim())}` : null; };
-    return { id, dir, file, names: prog.ownNames, texts: prog.texts, project, stats, warnings, work, lineOf, added: extra.objects.map((o) => o.id), quiet: [...prog.hidden.filter((n) => /^임시글?\d+(_|$)/.test(n)), ...prog.linesOfHidden.filter(([, l]) => l >= attached).map(([n]) => n), ...work.objects.flatMap((o) => [...(o.source ?? '').matchAll(/^let ([^\s=;]+)/gm)].map((m) => m[1])), ...prog.passed, ...parts.names, ...grown.names, ...extra.names, ...Object.keys(extra.data), ...Object.keys(data).filter((n) => /^VIEW_/.test(n)), ...Object.keys(models?.data ?? {}), ...(work.uses ?? []).flatMap((u) => [...Object.keys(u.data ?? {}), ...Object.keys(u.consts ?? {})])] };
+    // (what lively.mjs looks at: not what is brought in from elsewhere)
+    const watch = work.asIs ? null : toWatch(mine, { ends: extra.ends, scenes: work.scenes, maps: (work.uses ?? []).flatMap((u) => (u.objects ?? []).flat(Infinity).map((o) => o?.id)) });
+    return { id, dir, file, watch, themed: !!look().chosen, names: prog.ownNames, texts: prog.texts, project, stats, warnings, work, lineOf, ifs: prog.ifs, added: extra.objects.map((o) => o.id), quiet: [...prog.hidden.filter((n) => /^임시글?\d+(_|$)/.test(n)), ...prog.linesOfHidden.filter(([, l]) => l >= attached).flatMap(([n, , own]) => [n, own]), ...work.objects.flatMap((o) => [...(o.source ?? '').matchAll(/^let ([^\s=;]+)/gm)].map((m) => m[1])), ...prog.passed, ...parts.names, ...grown.names, ...extra.names, ...Object.keys(extra.data), ...Object.keys(data).filter((n) => /^VIEW_/.test(n)), ...Object.keys(models?.data ?? {}), ...(work.uses ?? []).flatMap((u) => [...Object.keys(u.data ?? {}), ...Object.keys(u.consts ?? {})])] };
 }
 
 /** where an object stands and how large it is, for pictures with more pixels than stage units */

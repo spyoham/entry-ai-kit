@@ -26,6 +26,7 @@ import { checkPublish } from './selftest/publish.mjs';
 import { checkRef } from './selftest/ref.mjs';
 import { checkRooms } from './selftest/rooms.mjs';
 import { checkLand } from './selftest/land.mjs';
+import { checkScreens } from './selftest/screens.mjs';
 import { SHAPES } from './blocks.mjs';
 
 const PARTS = 8;
@@ -98,7 +99,7 @@ for (const [n, id, what] of [[3, 'more', '테이블, 서버에 묻는 블록, �
 }
 
 // ---- changes to files, pictures of models, and what AGENTS.md says
-for (const check of { 2: [checkEdit, checkGuide], 3: [checkSolve, checkRef, checkRooms, checkLand], 4: [checkHints, checkKeep, checkPublish], 5: [checkViews], 7: [checkRecipes], 8: [checkImport] }[only] ?? []) for (const [name, problem] of await check()) ok(!problem, name + (problem ? ': ' + problem : ''));
+for (const check of { 2: [checkEdit, checkGuide], 3: [checkSolve, checkRef, checkRooms, checkLand], 4: [checkHints, checkKeep, checkPublish], 5: [checkViews], 7: [checkRecipes], 6: [checkScreens], 8: [checkImport] }[only] ?? []) for (const [name, problem] of await check()) ok(!problem, name + (problem ? ': ' + problem : ''));
 
 // ---- 4. mistakes are told with their place
 if (part(6)) {

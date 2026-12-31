@@ -10,6 +10,11 @@ import { BUILTINS } from './builtins.mjs';
 import { partIndex } from './parts.mjs';
 import { EXTRAS } from './extras.mjs';
 import { SHAPES, NAMES } from './blocks.mjs';
+import { THEMES } from './theme.mjs';
+import { KINDS } from './scenery.mjs';
+import { THING_NAMES, MOVING } from './things.mjs';
+import { ANIMALS } from './animals.mjs';
+import { AIRS } from './screens.mjs';
 
 checkCredit({ quiet: true });
 const more = process.argv.includes('--more');
@@ -17,6 +22,9 @@ const words = process.argv.slice(2).filter((w) => w !== '--more').map((w) => w.t
 // (말상자 finds 말 상자)
 const hit = (...texts) => words.every((w) => texts.some((t) => { const s = String(t ?? '').toLowerCase(); return s.includes(w) || s.replace(/\s+/g, '').includes(w); }));
 
+// what people call the things of work.mjs: found by these words, and told first
+const ALSO = { textBox: '글상자 글 글씨 설명 이름표', button: '단추 버튼', slider: '밀대 슬라이더 조절', row: '나란히 줄', graph: '그래프 차트', title: '제목 시작화면 타이틀', hud: '점수판 점수 목숨 체력 표시', ambient: '눈 비 떠다니는 분위기', theme: '주제 테마 모습', sprite: '오브젝트 스프라이트',
+    'pic.scene': '배경 하늘', 'pic.thing': '물건 아이템', 'pic.animal': '동물', 'pic.person': '사람 인물 얼굴', 'pic.svg': '그림 직접', 'pic.panel': '판 패널', 'pic.text': '큰글자' };
 const all = [];
 for (const [name, b] of Object.entries(BUILTINS)) all.push({ group: '내장 함수', name, line: `${name}(${b.params})`, about: b.what + (b.kind === 'c' ? '' : b.kind === 'b' ? ' [조건]' : ' [값]') });
 for (const [name, p] of partIndex()) if (p.kind === 'function' && !/^((solid|put|near|corner|clip|paint|setup|limb|point)3|tileTry|tileStep|fpEdge|fpWall|fpWalls|landPass|landRow|landBehind|landPoints|landTree)$/.test(name)) all.push({ group: `부품 ${p.file.replace('.js', '')} (부르기만 하면 들어감)`, name, line: `${name}(${p.params.join(', ')})`, about: p.about });
@@ -31,12 +39,12 @@ const exported = (file, group, pattern, skip = /^_/) => {
         if (!m || skip.test(m[1])) return;
         const about = [];
         for (let k = i - 1; k >= 0 && /^\s*(\/\*\*|\*|\/\/)/.test(lines[k]); k--) about.unshift(lines[k].replace(/^\s*(\/\*\*|\*\/|\*|\/\/)\s?/, '').replace(/\*\/\s*$/, '').trim());
-        all.push({ group, name: m[1], line: `${m[1]}(${m[2]})`.replace(/\s*=>.*$/, ''), about: about.filter(Boolean).join(' ') });
+        all.push({ group, name: m[1], also: ALSO[(group.includes('pic.') ? 'pic.' : '') + m[1]], line: `${m[1]}(${m[2]})`.replace(/\s*=>.*$/, ''), about: about.filter(Boolean).join(' ') });
     });
 };
 exported('kit.mjs', 'work.mjs (tools/kit.mjs)', /^export (?:async )?function (\w+)\((.*?)\) \{/, /^(encodePng|pngSize)$/);
 exported('kit.mjs', '그림: pic.… (work.mjs)', /^ {4}(\w+): \((.*?)\) => /);
-for (const f of ['letters.mjs', 'rooms.mjs', 'land.mjs']) exported(f, 'work.mjs (tools/kit.mjs)', /^export (?:async )?function (\w+)\((.*?)\) \{/);
+for (const f of ['screens.mjs', 'theme.mjs', 'letters.mjs', 'rooms.mjs', 'land.mjs']) exported(f, 'work.mjs (tools/kit.mjs)', /^export (?:async )?function (\w+)\((.*?)\) \{/);
 exported('views.mjs', '3D 모델을 그림으로 (work.mjs)', /^export (?:function|const) (views|noise3)(?: = )?\((.*?)\) (?:=> |\{)/);
 exported('model.mjs', '3D 모델: model.… (work.mjs의 models)', /^const (box|lathe|cylinder|cone|sphere|dome|capsule|torus|tube|pyramid|wedge|stairs|plane|prism|join|actor|tree|rock|house|car) = \((.*?)\) =>/);
 exported('model.mjs', '3D 모델의 메서드', /^ {4}(at|turn|scale|paint|glow|skin|rough|shine)\((.*?)\) \{/);
@@ -51,7 +59,11 @@ if (words.length) for (const [type, s] of Object.entries(SHAPES)) {
     all.push({ group: '이름 없는 블록 (docs/10)', name: type, line: s.kind === 'h' ? `on('block:${type}', …)` : `block('${type}'${places.map(([k, c]) => ', ' + (say[k] ?? (c ? `'${c[0][1]}'` : '글자'))).join('')})`, about: s.text.replace(/%(\d+)/g, '□') + (told ? ' [' + told + ']' : '') });
 }
 
-let found = words.length ? all.filter((x) => hit(x.name, x.about, x.group)) : all;
+// the names of the ready drawings and of the looks
+for (const [name, names, about] of [['theme', Object.keys(THEMES), '주제의 이름'], ['pic.thing', THING_NAMES, `그림의 이름. 둘째 그림 { step: 2 } 이 있는 것: ${MOVING.join(' ')}`], ['pic.animal', ANIMALS, '동물의 이름'], ['pic.scene', KINDS, '배경의 이름'], ['ambient', AIRS, '떠다니는 것의 이름']]) all.push({ group: '이름 (work.mjs)', name, line: `${name}: ${names.join(' ')}`, about });
+
+const called = (x) => !!x.also && words.every((w) => x.also.split(' ').some((a) => a === w || (w.length > 1 && (a.startsWith(w) || w.startsWith(a) && a.length > 1))));
+let found = words.length ? all.filter((x) => hit(x.name, x.about, x.group) || called(x)) : all;
 // the name of something: that, and what is named like it (not every text with these letters in it)
 const exact = words.length === 1 && found.some((x) => x.name.toLowerCase() === words[0]);
 if (exact && !more) found = found.filter((x) => x.name.toLowerCase().includes(words[0]) && (words[0].length > 3 || x.name.toLowerCase() === words[0]));
@@ -64,7 +76,7 @@ if (each.length) {
     process.exit(0);
 }
 let group = '';
-for (const x of found.sort((a, b) => (words.length ? (b.name.toLowerCase() === words[0]) - (a.name.toLowerCase() === words[0]) : 0)).slice(0, words.length && !more ? 24 : Infinity)) {
+for (const x of found.sort((a, b) => (words.length ? (b.name.toLowerCase() === words[0]) - (a.name.toLowerCase() === words[0]) || called(b) - called(a) : 0)).slice(0, words.length && !more ? 24 : Infinity)) {
     if (x.group !== group) console.log((group ? '\n' : '') + '## ' + (group = x.group));
     console.log(`${x.line}${x.about ? '  — ' + x.about : ''}`);
 }
