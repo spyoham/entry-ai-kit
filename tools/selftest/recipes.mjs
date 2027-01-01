@@ -49,6 +49,17 @@ const TRY = {
         t.frames(30);
         same(t.list('PX'), now, '멈춤');
     } },
+    번지기: { objects: [dot('ink'), back()], test: (t, same) => {
+        t.frames(3);
+        const n = (v) => t.list('G').filter((x) => x === v).length, trees = n(1);
+        for (const from of [320, 540, 620, 870]) { const i = t.list('G').findIndex((v, k) => v === 1 && k > from); t.click((i % 50) * 10 - 245, (Math.floor(i / 50) - 1) * 10 - 115); }
+        same(n(2), 4, '누른 칸 넷에 불');
+        t.frames(50);
+        same([t.list('NEXT').length, n(1) < trees, n(2) > 1], [n(2), true, true], '타는 칸만 목록에 ' + [t.list('NEXT').length, n(2), n(1), trees]);
+        same(t.list('G').every((v, k) => v === 0 || (k >= 50 && k < 1250 && k % 50 !== 0 && k % 50 !== 49)), true, '둘레는 늘 빈 칸');
+        for (let k = 0; k < 40 && n(2); k++) t.frames(60);
+        same([n(2), t.list('NEXT').length, t.list('ROW').reduce((a, b) => a + b)], [0, 0, 0], '다 타면 볼 것도 그릴 것도 없음');
+    } },
     쏘기: { objects: ["sprite('hero', { y: -100, pictures: [pic.circle(30, '#0ff')] })", dot('shot'), dot('foe'), "sprite('boss', { visible: false, pictures: [pic.circle(90, '#f0f', { name: '보통' }), pic.circle(90, '#f00', { name: '화남' })] })", dot('fire'), "hud([{ bar: 'bossHp', max: 30, label: '보스', when: 'bossHp > 0' }], { y: 86 })", back()], test: (t, same) => {
         // goes after the nearest foe and shoots, like a person
         const aim = (id) => { const h = t.object('hero'), all = id === 'boss' ? [t.object('boss')] : t.object('foe').clones; const s = all.slice().sort((a, b) => a.y - b.y)[0]; const keys = ['space']; if (s && Math.abs(s.x - h.x) > 8) keys.push(s.x < h.x ? 'left' : 'right'); t.hold(...keys).frames(1); };

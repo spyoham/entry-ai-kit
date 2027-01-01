@@ -8,7 +8,10 @@ import { ROOT } from '../credit.mjs';
 import { buildWork } from '../build.mjs';
 import { lacks, draftNote, stillDraft, untold } from '../draft.mjs';
 import { keep, passes } from '../history.mjs';
-import { Run, loadEnt, digits } from '../check.mjs';
+import { Run, loadEnt, digits, seenFile, strange } from '../check.mjs';
+import { livelyHints } from '../lively.mjs';
+import { verdict } from '../cost.mjs';
+import { unlike } from '../tiny.js';
 
 const WANT = [[/under: .*보이지 않음/, '가려진 글'], [/pale: .*읽기 어려움/, '배경에 묻힌 글'], [/오브젝트 back, lost: /, '배경 뒤의 오브젝트'], [/한 가지 색이라 밋밋함 \(mover\)/, '밋밋한 화면'],
     [/upper: 높이 \d+ 인 판 upper_plate 의 위쪽에만/, '판 위쪽에 몰린 글 (여러 줄 상자)'], [/high: 높이 \d+ 인 판 tall 의 위쪽에만/, '판 위쪽에 몰린 글'],
@@ -16,7 +19,8 @@ const WANT = [[/under: .*보이지 않음/, '가려진 글'], [/pale: .*읽기 �
     [/line: 글 뒤에 ball /, '글 뒤에 걸친 것'], [/판 sign: giant /, '판을 가린 것'], [/score: asker 의 말풍선에 가려짐/, '말풍선에 가려진 글'], [/foot: ask 를 하는 동안/, '입력 칸에 가려진 글'],
     [/letter: asker 의 말풍선에 가려짐/, '말풍선에 가려진 복제본의 글'], [/wider: 글이 그 판 wider_plate 보다 넓음 \(글 \d+, 판 90/, '판보다 넓은 글'], [/글상자 covered: 글자가 앞에 있는 lidded 에 가려짐/, '단추에 가려진 글자'], [/서로 겹침: beside 와 lidded \(가로 \d+, 세로 \d+/, '겹친 단추'], [/단추나 글의 판이 무대 밖으로 잘림: .*cutoff 왼쪽으로 \d+만큼 \(x 를 -18\d 이상으로\), 그림/, '무대 밖으로 잘린 단추'], [/무대 밖으로 잘림: .*edge 아래로 \d+만큼 \(y 를 -11\d 이상으로\), 그림/, '무대 밖으로 잘린 판'],
     [/글상자 twice[12]와 twice[12]의 글이 겹침/, '겹친 글'], [/누를 것끼리 처음부터 겹쳐 있음: (cup 와 hat|hat 와 cup) \(가로 1\d, 세로 3\d, 그림 "둘째"\) —/, '처음부터 겹쳐 있는 누를 것'],
-    [/글상자 beyond: 글이 무대 밖으로 나감, 오른쪽으로 \d+만큼 \(x 를 1\d\d 이하로\)/, '무대 밖으로 나간 글과 옮길 자리']];
+    [/글상자 beyond: 글이 무대 밖으로 나감, 오른쪽으로 \d+만큼 \(x 를 1\d\d 이하로\)/, '무대 밖으로 나간 글과 옮길 자리'],
+    [/글상자 ruled: 글자가 wall 그림에 그려진 선\(y -8\d\)에 걸침 \(그림 "셋째"\): 글을 (위|아래)쪽으로 \d+ 옮기거나/, '그려진 테두리에 걸친 글'], [/글상자 poking: 글자가 wall 그림에 그려진 선\(x 1[78]\d\)에 걸침/, '그려진 테두리 밖으로 나간 글']];
 const ALWAYS = [[/훨씬 커져서 흐리고 옆의 것을 덮음: swollen \(그린 크기 12, 지금 24: 2\.0배\)/, '그린 것보다 훨씬 커진 그림'], [/오브젝트 brush: 이어진 굵은 선\(굵기 9\)이 \d+곳에서 끊겨/, '끊긴 굵은 선'], [/오브젝트 leaf: stretchH 로 늘였다가 .* 높이가 처음의 \d+ %/, '되풀이할수록 어긋나는 늘이기'],
     [/배경 'back' 이\(가\) .* 맨 뒤로 옮겨/, '모두를 가리는 배경'], [/끝의 nextFrame\(\) 은 빼고/, '두 프레임에 한 바퀴'], [/한 번도 돌지 않은 코드: on\('msg:마지막 판', 'good'\)/, '돌지 않는 코드'], [/한 번도 지나가지 않은 곳[^\n]*\n {4}main\.js:\d+ {2}nine = Math\.min\(nine, 5\);\n(?! {4}main)/, '아무도 지나가지 않은 if (바깥 것 하나만)'], [/판 'cover' 이\(가\) 'found' 을\(를\) 늘 가리게 되어/, '글을 가리는 판']];
 
@@ -74,7 +78,7 @@ async function checkTold() {
     // (a scene begins with the foremost object: one that asks too early waits for a frame)
     await small("sprite('front', { pictures: [pic.circle(20, '#0f0')] }), " + A, "let left = 0, ran = 0, L = [];\non('start', 'front', function () { hide(); while (left > 0 && L.length > 0) { ran += 1; nextFrame(); } });\non('start', 'a', function () { left = 5; L = [1]; });\n", async (b) => {
         const run = new Run(await loadEnt(b.file), { names: b.names }).frames(20);
-        is([run.get('ran') > 10, b.warnings.filter((w) => /main\.js:2 장면이 시작되면 .*'front' 은\(는\) left, L .*'a' 이/.test(w)).length], [true, 1], '장면이 시작될 때 너무 일찍 묻는 코드');
+        is([run.get('ran') > 10, b.notes.map((n) => n.text).filter((w) => /main\.js:2 장면이 시작되면 .*'front' 은\(는\) left, L .*'a' 이/.test(w)).length], [true, 1], '장면이 시작될 때 너무 일찍 묻는 코드');
     });
     // (lines are broken at the spaces, and a test reads the text as it was written)
     await small("textBox('t', { text: '가나다 라마바사 아자차카타파하', lineBreak: true, width: 90, height: 60, fontSize: 14 })", "on('key:a', 't', function () { write('하나둘셋 넷다섯여섯 일곱여덟'); });\n", async (b) => {
@@ -90,6 +94,8 @@ async function checkTold() {
         const run = new Run(await loadEnt(b.file), { trace: true, names: b.names }).frames(20);
         is(run.explained(b).map((e) => e.split('\n').at(-1).trim()), ['main.js:5  if (L[n] > 2) {'], '작품이 멈춘 줄');
     });
+    // a button for whose letters there is no room, a graph without room for its lines
+    await small("button('b', { text: '아주 아주 길게 쓴 단추의 글', width: 60 }), graph('g', { title: '긴 제목이 있는 그래프', lines: [{ value: 'n', name: '이름이 긴 값' }, { value: 'n', name: '또 하나' }], width: 150, height: 80 }), " + A, "let n = 1;\n", (b) => is([b.warnings.filter((w) => /button\('b'\): .*글자가 너무 작아집니다 \(\d\)\. width 를 \d+ 으로/.test(w)).length, b.warnings.filter((w) => /graph\('g'\): 높이가 80 이면/.test(w)).length, b.project.objects.some((o) => o.id === 'g_half')], [1, 1, false], '좁은 단추와 낮은 그래프'));
     return ['밋밋한 놀이·수업·이야기, 해 볼 것이 적은 작품, 둘로 보이는 해, 너무 일찍 묻는 코드, 멈춘 줄을 바로 알림', bad.join('\n     ')];
 }
 
@@ -136,18 +142,33 @@ async function checkPlaces() {
         fs.writeFileSync(file, "export default function (t) {\n    t.expect(t.get('CODE') === '741', '비밀번호');\n}\n");
         is([run.get('CODE'), digits(file).map((d) => d.split(' — ')[0])], [741, ["test.mjs:2 t.get('CODE') === '741'"]], '숫자로만 된 글');
     });
-    const board = (more) => `let N = 0;\non('start', 'a', function () { for (let i = 1; i <= 200; i++) { cloneSelf(i); } });\non('clone', 'a', function (i) { goto(mod(i, 20) * 20 - 190, idiv(i, 20) * 20 - 100); ${more} });\n`;
-    for (const [code, want] of [["for (;;) { if (mod(i * 3 + N, 7) > 5 || N > 900) { costume(1); } else { setY(idiv(i, 20) * 20 - 100); } }", ["a 의 복제본 200개"]], ['waitUntil(N > 100);', []]]) await small(A, board(code), async (b) => is(new Run(await loadEnt(b.file), { names: b.names }).frames(90).hints.map((h) => h.match(/^a 의 복제본 \d+개/)?.[0]).filter(Boolean), want, '저마다 매 프레임 일하는 복제본'));
+    const board = (more, n) => `let N = 0;\non('start', 'a', function () { for (let i = 1; i <= ${n}; i++) { cloneSelf(i); } });\non('clone', 'a', function (i) { goto(mod(i, 20) * 20 - 190, idiv(i, 20) * 20 - 100); ${more} });\n`;
+    const EACH = 'for (;;) { let sum = 0; for (let k = 1; k <= 4; k++) { sum += mod(i * k + N, 7); } if (sum > 12 || N > 900) { costume(1); } else { setY(idiv(i, 20) * 20 - 100); } }';
+    for (const [code, n, want] of [[EACH, 300, ['a 의 복제본 300개']], [EACH, 60, []], ['waitUntil(N > 100);', 300, []]]) await small(A, board(code, n), async (b) => is(new Run(await loadEnt(b.file), { names: b.names }).frames(90).hints.map((h) => h.match(/^a 의 복제본 \d+개/)?.[0]).filter(Boolean), want, '저마다 매 프레임 일하는 복제본'));
+    // (Entry paints a picture with a brightness dot by dot: that is counted, and told where it is much. The transparency costs next to nothing)
+    const glow = (what) => `let k = 0;\non('start', 'a', function () { for (let i = 1; i <= 20; i++) { cloneSelf(i); } for (;;) { k += 1; } });\non('clone', 'a', function (i) { goto(i * 20 - 210, 0); for (;;) { effect('${what}', mod(k + i, 50)); } });\n`;
+    for (const [what, want] of [['brightness', [true, 1]], ['transparency', [false, 0]]]) await small("sprite('a', { pictures: [pic.circle(120, '#f00')] })", glow(what), async (b) => { const run = new Run(await loadEnt(b.file), { names: b.names }).frames(60); is([run._usual > 8, run.hints.filter((h) => /^a: 색·밝기 효과에 한 프레임 \d+\.\d ms/.test(h)).length], want, '효과의 값: ' + what); });
+    is([verdict(5, 60), verdict(12, 60).match(/초당 \d+프레임/)?.[0], verdict(40, 30).match(/^초당 \d+프레임쯤으로 느립니다/)?.[0]], ['괜찮음', '초당 42프레임', '초당 25프레임쯤으로 느립니다'], '빠르기를 말하는 글');
+    // (drawn with the pen, and a slider: there is more to see than the one object that is a picture)
+    const INK = "sprite('ink', { visible: false, pictures: [pic.circle(9, '#fff')] }), sprite('back', { pictures: [pic.rect(480, 270, '#123')] })", LAMP = "sprite('lamp', { x: 200, y: 90, pictures: [pic.circle(60, '#fd0')] }), ";
+    const lines = (n) => `let n = 5;\non('start', 'ink', function () { for (;;) { eraseAll(); for (let i = 1; i <= ${n}; i++) { line(i * 20 - 130, 0, i * 20 - 130, n * 9, '#f00', 6); } } });\n`;
+    for (const [what, things, n, want] of [['붓으로 그린 무대', LAMP, 12, 0], ['전등 하나뿐인 무대', LAMP, 1, 1], ['밀대만 있는 무대', "slider('size', { value: 'n', min: 1, max: 9, label: '크기' }), ", 1, 0]]) await small(things + INK, lines(n), async (b) => {
+        const run = new Run(await loadEnt(b.file), { names: b.names, watch: b.watch }).frames(900);
+        is(livelyHints(b.watch, [run.lively.told]).filter((h) => h.includes('볼 것이 거의')).length, want, what);
+    });
+    { const log = console.log, said = []; console.log = (t) => said.push(t); try { strange(['works/x', '--all', '--shots'], ['--all', '--fast']); strange(['--fast'], ['--all', '--fast']); } finally { console.log = log; } is(said.map((t) => t.slice(0, 30)), ['주의: --shots 은(는) 없는 선택이라 아무 일도'.slice(0, 30)], '없는 선택'); }
     // (the scripts of a work stay as they are written, unless it wants them as functions)
     for (const [more, want] of [['', [0, 30]], ['], options: { inner: 0 }, uses: [', [1, 30]]]) await small(A + more, "let n = 0;\non('start', 'a', function () { let k = 0; for (let i = 1; i <= 30; i++) { k += 1; n = k; nextFrame(); } });\n", async (b) => { const run = new Run(await loadEnt(b.file), { names: b.names }).frames(40); is([b.stats.functions, run.get('n')], want, '함수로 만든 스크립트' + (more && ' (inner: 0)')); });
-    return ['공중에 뜬 물건과 벽에 겹친 물건, 판의 가운데에 오는 글, 너무 커진 그림, 적혀 있지 않은 키, 초시계, 물속의 물방울, 숫자로만 된 글, 바쁜 복제본, 함수로 만든 스크립트', bad.join('\n     ')];
+    return ['공중에 뜬 물건과 벽에 겹친 물건, 판의 가운데에 오는 글, 너무 커진 그림, 적혀 있지 않은 키, 초시계, 물속의 물방울, 숫자로만 된 글, 바쁜 복제본, 색·밝기 효과의 값, 붓으로 그린 무대, 없는 선택, 함수로 만든 스크립트', bad.join('\n     ')];
 }
 
 export async function checkHints() {
     const text = await check('--again'), again = await check();
     const blind = text.includes('그림 없이 확인합니다');
+    // the small pictures for entry.mjs: a picture is like itself, and not like another
+    if (!blind) { const all = JSON.parse(fs.readFileSync(seenFile('hints'), 'utf8')).shots, a = all[0], b = all.at(-1), far = [unlike(a.look, a.look), unlike(a.look, b.look)]; if (far[0] !== 0 || far[1] < 0.1) return [['그림이 같은지 견주기', far.join()]]; }
     const missed = [...(blind ? [] : WANT), ...ALWAYS].filter(([r]) => !r.test(text)).map(([, what]) => what);
-    const extra = /(good|fine|found|titled): |판 (plate|cover|named)\b|near[12]/.test(text) ? ['잘 보이는 글을 탓함'] : [];
+    const extra = /(good|fine|found|titled|lined|floor|shiny|between): |판 (plate|cover|named)\b|near[12]/.test(text) ? ['잘 보이는 글을 탓함'] : [];
     return [[`"볼 것"이 흠을 모두 짚음${blind ? ' (브라우저가 없어 그림은 빼고)' : ''}`, missed.length || extra.length || !text.includes('결과: 통과') ? [...missed.map((m) => m + ' 을 놓침'), ...extra].join(', ') + '\n' + text : ''],
         ['바뀐 것이 없으면 다시 확인하지 않음', /방금 확인한 그대로/.test(again) && again.includes('결과: 통과') ? '' : again], await checkDraft(), await checkTold(), await checkPlaces()];
 }

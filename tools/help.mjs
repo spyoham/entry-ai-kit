@@ -66,7 +66,8 @@ const called = (x) => !!x.also && words.every((w) => x.also.split(' ').some((a) 
 let found = words.length ? all.filter((x) => hit(x.name, x.about, x.group) || called(x)) : all;
 // the name of something: that, and what is named like it (not every text with these letters in it)
 const exact = words.length === 1 && found.some((x) => x.name.toLowerCase() === words[0]);
-if (exact && !more) found = found.filter((x) => x.name.toLowerCase().includes(words[0]) && (words[0].length > 3 || x.name.toLowerCase() === words[0]));
+const own = (words[0] ?? '').replace(/[^\w가-힣]/g, '\\$&'), like = exact && new RegExp(`((^|[_.])${own}|${own[0].toUpperCase() + own.slice(1)})(?![a-z])`);
+if (exact && !more) found = found.filter((x) => x.name.toLowerCase() === words[0] || (words[0].length > 3 && !x.group.startsWith('이름 없는') && like.test(x.name)));
 // several names at once (ask answer timer): each of them
 const each = words.length > 1 && !found.length ? words.map((w) => [w, all.filter((x) => x.name.toLowerCase() === w)]).filter(([, l]) => l.length) : [];
 if (each.length) {
@@ -90,9 +91,16 @@ if (words.length) {
     const uses = (s) => s.s.split(new RegExp(`(?<![\\w.])${words[0]}\\(`, 'i')).length;
     sections.sort((a, b) => b.head - a.head || (exact ? uses(b) - uses(a) : 0));
     if (sections.length) console.log('\n## 문서');
-        // functions found: one section is enough
-    const shown = more ? sections.length : found.length > 3 || exact ? 1 : 2;
-    for (const x of sections.slice(0, shown)) console.log(`[docs/${x.f}]\n${!more && x.s.length > (x.f.startsWith('09') ? 4000 : 1800) ? x.s.slice(0, 1800) + '\n… (--more 로 모두)' : x.s}\n`);
-    if (sections.length > shown) console.log('더 있는 곳 (--more 로 봄): ' + sections.slice(shown, shown + 8).map((x) => `docs/${x.f} "${x.title.replace(/^#+ /, '')}"`).join(', '));
+    // a name: only what is said of it (the lines and the pieces of code with it), from the two places that say most
+    const named = exact && !more, own = new RegExp(`(?<![\\w$])${words[0].replace(/[^\w가-힣]/g, '\\$&')}(?![\\w$])`, 'i');
+    const about = (s) => s.split(/^(```[\s\S]*?^```)$/m).flatMap((p) => (p.startsWith('```') ? (own.test(p) && p.length < 900 ? [p] : p.split('\n').filter((l) => own.test(l))) : p.split('\n').filter((l) => own.test(l) && !/^#/.test(l)))).join('\n');
+    // functions found: one section is enough
+    const shown = more ? sections.length : named ? 2 : found.length > 3 ? 1 : 2;
+    let left = 1500;
+    for (const x of sections.slice(0, shown)) {
+        if (named) { const s = about(x.s); if (s && left > 200) console.log(`[docs/${x.f} ${x.title.replace(/^#+ /, '')}]\n${s.length > left ? s.slice(0, left) + ' …' : s}`); left -= s.length; continue; }
+        console.log(`[docs/${x.f}]\n${!more && x.s.length > (x.f.startsWith('09') ? 4000 : 1800) ? x.s.slice(0, 1800) + '\n… (--more 로 모두)' : x.s}\n`);
+    }
+    if (sections.length > shown) console.log(`(더 있는 곳 ${sections.length - shown}: --more)`);
     if (!found.length && !sections.length) console.log(`"${words.join(' ')}" 을 찾지 못했습니다. 만드는 법이 있는 것: ${[...fs.readFileSync(path.join(ROOT, 'docs/09-만드는-법.md'), 'utf8').matchAll(/^## ([^:]+)/gm)].map((m) => m[1]).join(', ')}, 갈래, 3d, 느림`);
 }

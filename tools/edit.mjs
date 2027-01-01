@@ -133,7 +133,5 @@ if (process.argv[1] && import.meta.url === url.pathToFileURL(path.resolve(proces
     for (const [f, t] of r.files) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, t); }
     console.log(`바꿈: ${[...r.files.keys()].map((f) => path.relative(path.resolve(target), f)).join(', ')} (${changes.length}곳)`);
     if (args.includes('--no-check') || !fs.existsSync(path.join(target, 'work.mjs'))) { keep(path.resolve(target)); process.exit(0); }
-    const run = (tool, ...more) => spawnSync(process.execPath, [path.join(ROOT, 'tools', tool), target, ...more], { stdio: 'inherit' }).status ?? 1;
-    const code = run('check.mjs', ...args.filter((a) => a.startsWith('--') && !['--no-check', '--whole', '--entry'].includes(a)));
-    process.exit(code || !args.includes('--entry') ? code : run('entry.mjs'));
+    process.exit(spawnSync(process.execPath, [path.join(ROOT, 'tools', 'check.mjs'), target, ...args.filter((a) => a.startsWith('--') && a !== '--whole')], { stdio: 'inherit' }).status ?? 1);
 }

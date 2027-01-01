@@ -38,7 +38,7 @@ const T = {
     addEffect: ['c', "'color' | 'brightness' | 'transparency', 값", '효과 더하기'], clearEffects: ['c', '', '효과 지우기'], toFront: ['c', '', '맨 앞으로'], toBack: ['c', '', '맨 뒤로'],
     say: ['c', '글', '말하기'], think: ['c', '글', '생각하기'], sayFor: ['c', '글, 초', '그동안 말하기 (기다림)'], sayOff: ['c', '', '말풍선 지우기'],
     // text box
-    write: ['c', '글', '글상자의 글 바꾸기'], append: ['c', '글', '뒤에 잇기'], textColor: ['c', "'#rrggbb'", '글자색 (상수)'], textColorHex: ['c', '식', '글자색 (계산한 값)'],
+    write: ['c', '글', "글상자의 글 바꾸기. 다른 오브젝트나 함수에서는 write('글상자', 글)"], append: ['c', '글', '뒤에 잇기'], textColor: ['c', "'#rrggbb'", '글자색 (상수)'], textColorHex: ['c', '식', '글자색 (계산한 값)'],
     // pen
     penDown: ['c', '', '그리기 시작'], penUp: ['c', '', '그리기 멈추기'], penColor: ['c', "'#rrggbb'", '선 색 (상수)'], penColorHex: ['c', '식', '선 색 (계산한 값)'],
     penSize: ['c', 'n', '굵기'], changePenSize: ['c', 'dn', '굵기 바꾸기'], penAlpha: ['c', '0-100', '투명도 (0 불투명)'], fillColorHex: ['c', '식', '채우기 색'],

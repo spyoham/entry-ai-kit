@@ -7,8 +7,16 @@
 import { KEYS } from './builtins.mjs';
 
 export const COUNTER = '__비용';
-// what whole works took in the editor of playentry.org (tools/entry.mjs), over the sum of their blocks
-export const SCALE = 2.1;
+// what a frame takes by itself in the editor of playentry.org, in ms. This, the blocks and the painted dots together were compared with the
+// measured time of 35 whole works (tools/entry.mjs, on a fast desktop computer): 25 within a factor of 1.25, 32 within 1.5
+export const FRAME = 0.8;
+// a colour or a brightness: Entry paints every dot of the picture anew, whenever an effect or the picture changes (ms a dot)
+export const DOT = 7.6e-6;
+/** What ms a frame mean for those who play. fps: the speed of the work. slow: what to do when it is too much. here: where it takes so long */
+export function verdict(ms, fps, { slow = 'AGENTS.md 의 "Speed" 대로 줄입니다', here = '빠른 컴퓨터' } = {}) {
+    const at = (v) => Math.max(1, Math.min(fps, Math.round(1000 / v)));
+    return at(ms) < fps * 0.95 ? `초당 ${at(ms)}프레임쯤으로 느립니다. ${slow}` : at(ms * 2) < fps * 0.95 ? `${here}에서는 괜찮음. 두 배쯤 느린 컴퓨터(노트북, 태블릿)에서는 초당 ${at(ms * 2)}프레임쯤` : '괜찮음';
+}
 
 // microseconds in Entry, in Chrome on a desktop computer (measured; the rest is DEFAULT)
 const VALUE = {

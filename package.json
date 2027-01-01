@@ -1,6 +1,6 @@
 {
   "name": "entry-ai-kit",
-  "version": "1.5.1",
+  "version": "1.5.2",
   "description": "엔트리 작품을 AI와 함께 만드는 도구 묶음: 자바스크립트 부분 언어(EJS)를 엔트리 블록으로 바꾸고, 만든 작품을 바로 돌려 확인합니다.",
   "author": "spyoham",
   "license": "AGPL-3.0-only",

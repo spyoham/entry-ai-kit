@@ -1,10 +1,8 @@
 // 45초 동안 별을 줍고 돌과 박쥐는 피합니다. 15초마다 새것이 나옵니다
 let score = 0, best = 0, lives = 3, combo = 0;
 let left = 0, level = 1, magnet = 0;  // 남은 초, 단계, 별이 끌려오는 남은 초
-
 on('scene', 'hero', function () {  // each time the scene begins: everything anew
-    score = 0; lives = 3; combo = 0;
-    left = 45; level = 1; magnet = 0;
+    score = 0; lives = 3; combo = 0; left = 45; level = 1; magnet = 0;
     let vx = 0, t = 0;
     while (left > 0 && lives > 0) {
         let want = 0;
@@ -33,9 +31,7 @@ on('scene', 'hero', function () {  // each time the scene begins: everything ane
     scene(CHOICE == 1 ? '게임' : '제목');
 });
 on('scene', 'thing', function () {
-    let n = 0;
-    while (left > 0 && lives > 0) {
-        n += 1;
+    for (let n = 1; left > 0 && lives > 0; n++) {
         cloneSelf(chance(24) ? 'rock' : chance(level == 3 ? 45 : 12) ? 'gem' : 'star');
         if (level > 1 && mod(n, 5) == 0) { cloneSelf('bat'); }
         if (level > 1 && mod(n, 12) == 0) { cloneSelf('magnet'); }
@@ -50,29 +46,24 @@ on('clone', 'thing', function (kind) {
     while (left > 0 && y() > -150 && x() > -260) {
         if (kind == 'bat') { moveX(-3.2); moveY(2 * sind(x() * 3)); } else { moveY(-2.2 - level * 0.5); turn(3); }
         if (magnet > 0 && (kind == 'star' || kind == 'gem')) { moveX((x('hero') - x()) * 0.12); }
-        if (dist(x(), y(), x('hero'), y('hero')) < 34 && lives > 0) {
-            if (kind == 'rock' || kind == 'bat') {
-                lives -= 1;
-                combo = 0;
-                sound('hurt');
-                flash('red', 40);
-                burst(x(), y(), 'smoke', 8);
-            } else if (kind == 'magnet') {
-                magnet = 5;
-                sound('powerup');
-                popup('자석!', x(), y(), '#ff8fa3');
-            } else {
-                combo += 1;
-                let gain = (kind == 'gem' ? 50 : 10) * Math.min(combo, 5);
-                score += gain;
-                sound('coin');
-                popup(`+${gain}`, x(), y(), '#ffd23f');
-                burst(x(), y(), kind == 'gem' ? 'blue' : 'gold', 10);
-            }
-            deleteClone();
-        }
+        if (dist(x(), y(), x('hero'), y('hero')) < 34 && lives > 0) { take(kind); deleteClone(); }
         nextFrame();
     }
     deleteClone();
 });
+// 새에게 닿은 것: 피할 것이면 목숨이 줄고, 별과 보석은 잇따라 주울수록 점수가 큼
+function take(kind) {
+    if (kind == 'rock' || kind == 'bat') {
+        lives -= 1; combo = 0;
+        sound('hurt'); flash('red', 40); burst(x(), y(), 'smoke', 8);
+    } else if (kind == 'magnet') {
+        magnet = 5;
+        sound('powerup'); popup('자석!', x(), y(), '#ff8fa3');
+    } else {
+        combo += 1;
+        let gain = (kind == 'gem' ? 50 : 10) * Math.min(combo, 5);
+        score += gain;
+        sound('coin'); popup(`+${gain}`, x(), y(), '#ffd23f'); burst(x(), y(), kind == 'gem' ? 'blue' : 'gold', 10);
+    }
+}
 on('scene', 'sky', function () { bgm('happy'); });

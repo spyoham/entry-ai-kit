@@ -6,7 +6,7 @@ import { expandPagedSource, rewritePaged } from './paged.mjs';
 import { lower, cloneValues, visit, bodyOf, writeOut, isNext } from './lower.mjs';
 import { startLater } from './order.mjs';
 import { countLoops } from './counted.mjs';
-import { openNames } from './names.mjs';
+import { openNames, ownValues, writeTo } from './names.mjs';
 import { BUILTINS, WAITS, TEXTS, keyCode, hintFor } from './builtins.mjs';
 import { BLOCKS, WORDS, SPOTS, SHAPES } from './blocks.mjs';
 
@@ -108,7 +108,9 @@ export function compileProgram(sources, { inner = Infinity, opener = {}, through
     });
     const constNames = new Set([...Object.keys(extConsts), ...ast.body.flatMap((st) => (st.type === 'VariableDeclaration' && st.kind === 'const' ? st.declarations.map((d) => d.id.name) : []))]);
     writeOut(ast, { fail: (node, message) => note(lineOf(node), message), consts: constNames, values: { ...data, ...extConsts } });
-    openNames(ast, { consts: constNames, objects: objects ?? [], scenes: Object.keys(scenes), data });
+    const boxes = asIs ? {} : Object.fromEntries(Object.entries(info).filter(([, o]) => o.kind === 'textBox').map(([id, o]) => [id, o.text ?? '']));
+    openNames(ast, { consts: constNames, objects: objects ?? [], boxes: Object.keys(boxes), scenes: Object.keys(scenes), data });
+    if (!asIs) { writeTo(ast, boxes, { fail: (node, message) => note(lineOf(node), message) }); ownValues(ast, objects ?? []); }
     // face(v): with the way of turning 'left - right' (build.mjs sets it) a direction of 270 shows the picture mirrored
     visit(ast, (n) => {
         const c = n.type === 'ExpressionStatement' && n.expression.type === 'CallExpression' && n.expression.callee.name === 'face' && !ast.body.some((s) => s.type === 'FunctionDeclaration' && s.id.name === 'face') ? n.expression : null;
@@ -1140,7 +1142,7 @@ export function compileProgram(sources, { inner = Infinity, opener = {}, through
     // ---------------- handlers ----------------
     const objectScripts = {};   // object -> [thread...]
     const below = {};           // object -> where its next script goes
-    const received = new Set();
+    const received = new Set(), bare = [];
     handlers.forEach((h, i) => guard(h.node, () => {
         curLine = lineOf(h.node);
         // clones run this at the same time, over many frames: what it keeps belongs to each of them
@@ -1154,7 +1156,7 @@ export function compileProgram(sources, { inner = Infinity, opener = {}, through
         else if (h.event === 'clickEnd') hat = B('mouse_click_cancled', [null]);
         else if (h.event === 'objectClick') {
             hat = B('when_object_click', [null]);
-            if (!asIs && info[h.object]?.clear) warn(h.node, `on('objectClick', '${h.object}', ...): a text box without a background is only clicked on its letters: use button(...), or give it a bgColor`);
+            if (!asIs && !h.handed && info[h.object]?.clear && !(lineOf(h.node) >= inner)) bare.push(h);
         }
         else if (h.event === 'objectClickEnd') hat = B('when_object_click_canceled', [null]);
         else if (/^h-+$/.test((SHAPES[h.event.slice(6)]?.kind ?? '') + SHAPES[h.event.slice(6)]?.places) && h.event.startsWith('block:')) hat = B(h.event.slice(6), [...SHAPES[h.event.slice(6)].places].map(() => null));
@@ -1179,6 +1181,7 @@ export function compileProgram(sources, { inner = Infinity, opener = {}, through
         below[id] = hat.y + tall([hat, ...body]) + 40;
         (objectScripts[id] ||= []).push([hat, ...body]);
     }
+    if (bare.length) warn(bare[0].node, `on('objectClick', ${[...new Set(bare.map((h) => `'${h.object}'`))].join(', ')}, ...): a text box without a background is only clicked on its letters: use button(...), or give it a bgColor`);
     // back in the first scene, 'start' does not come again
     const back = calledIn(ast.body).find((n) => (n.callee.name === 'scene' && scenes[n.arguments[0]?.value] === Object.values(scenes)[0]) || n.callee.name === 'prevScene');
     if (back && Object.keys(scenes).length > 1) {

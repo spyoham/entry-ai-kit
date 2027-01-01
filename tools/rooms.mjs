@@ -35,12 +35,14 @@ export function rooms(rows, { walls = { '#': '#b08968' }, floor = '#5b4a3a', cei
         code += `on('${when}', '${id}_things', function () { for (let i = FP_MOST; i >= 1; i--) { cloneSelf(i); } });      // 나중에 만든 복제본이 앞에 보이므로 가까운 것을 나중에
 // ${name}에 있는 것: 복제본 n이 n번째로 가까운 것을 보임
 on('clone', '${id}_things', function (n) {
+    let look = 0, dark = 99;
     for (;;) {
         if (n <= FP_TZ.length) {
-            costume(FP_TP[n]);
             goto(FP_TX[n], FP_TY[n]);
             setSize(FP_TS[n]);
-            effect('brightness', 0 - Math.min(${Math.round(60 * (1 - bright(dim)))}, FP_TZ[n] / FP_FOG * ${Math.round(70 * (1 - bright(dim)))}));
+            // (어두움은 여섯 단계로, 바뀔 때만: 밝기 효과는 그림의 모든 점을 다시 칠함)
+            let now = Math.round(Math.min(${Math.round(60 * (1 - bright(dim)))}, FP_TZ[n] / FP_FOG * ${Math.round(70 * (1 - bright(dim)))}) / 10) * 10;
+            if (FP_TP[n] != look || now != dark) { look = FP_TP[n]; dark = now; costume(look); effect('brightness', 0 - dark); }
             show();
         } else { hide(); }
     }

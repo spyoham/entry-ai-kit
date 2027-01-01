@@ -1,6 +1,7 @@
 // AGENTS.md and what there really is: every function is in it, and nothing else. Part of the Entry AI kit. Made by spyoham.
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { ROOT } from '../credit.mjs';
 import { BUILTINS } from '../builtins.mjs';
 import { partIndex } from '../parts.mjs';
@@ -19,9 +20,10 @@ export function checkGuide() {
     const bad = [];
     // (Codex cuts off what is beyond 32 KiB without a word; Claude Code shows at most 30,000 bytes of what a command prints, a
     // Korean letter is three of them, and AIs like to print it together with the list of the files, which takes about a thousand)
-    if (Buffer.byteLength(text) > 28900) bad.push(`${Buffer.byteLength(text)} 바이트: 28,900 을 넘기면 파일 목록과 함께 찍을 때 한 번에 다 읽지 못하는 도구가 있음`);
+    // (and every work pays for reading it: what is seldom needed belongs into the docs, where help.mjs finds it)
+    if (Buffer.byteLength(text) > 27000) bad.push(`${Buffer.byteLength(text)} 바이트: 작품마다 모두 읽는 글이라 27,000 을 넘기지 않음 (드물게 쓰는 것은 docs 로)`);
     const has = (n) => new RegExp(`(?<![\\w$])${n}(?![\\w$])`).test(text);
-    const unsaid = ['stretchW', 'stretchH'];            // (they add to the size it has now, so that they drift: stretchTo is told instead)
+    const unsaid = ['stretchW', 'stretchH', 'textColorHex', 'penColorHex', 'fillColorHex'];     // (the first two add to the size it has now, so that they drift: stretchTo is told instead; textColor(…) and the others take what is worked out too)
     const rest = fs.readFileSync(path.join(ROOT, 'docs/10-그-밖의-블록.md'), 'utf8');        // (what is seldom used is told there)
     // (the camera, the rooms seen from inside, going with music: AGENTS.md only names the word to look up)
     const second = fs.readFileSync(path.join(ROOT, 'docs/02-내장-함수.md'), 'utf8'), told = (n) => second.includes('`' + n + '(');
@@ -43,14 +45,18 @@ export function checkGuide() {
     for (const n of Object.getOwnPropertyNames(Run.prototype)) if (!/^(_.*|constructor|begin|look|hints|uneven|stale|explained|entered|back|play|summary|state|errors|frame|running|ran|missing|server|forFaster)$/.test(n) && !text.includes(`t.${n}(`)) bad.push(`t.${n} 이 없음`);
     // the lists of functions: `name(...)` must be there
     const lists = text.slice(text.indexOf('**Built in**'), text.indexOf('## work.mjs'));
-    for (const [, n] of lists.matchAll(/`(\w+)\(/g)) if (!Object.hasOwn(BUILTINS, n) && !partIndex().has(n) && !Object.hasOwn(EXTRAS, n) && n !== 'tilemap') bad.push(`없는 함수 ${n} 이 적혀 있음`);
+    for (const [, n] of lists.replace(/^ *\/\/.*$|\/\/.*$/gm, '').matchAll(/(?<![\w.$'])([A-Za-z]\w*)\(/g)) if (!['function', 'for'].includes(n) && !Object.hasOwn(BUILTINS, n) && !partIndex().has(n) && !Object.hasOwn(EXTRAS, n) && n !== 'tilemap') bad.push(`없는 함수 ${n} 이 적혀 있음`);
     // the work it shows is works/stars, and the words it tells to look up are found
     const lines = (s) => s.replace(/\r\n/g, '\n').trimEnd();
     const { changes, wrong } = readChanges(text.match(/<<'E'\r?\n([\s\S]*?)\r?\nE\r?\n/)[1]);
     const other = [...wrong, ...changes.filter((c) => lines(c.now.join('\n')) !== lines(fs.readFileSync(path.join(ROOT, 'works/stars', c.file), 'utf8'))).map((c) => `works/stars/${c.file} 와 다름`)];
     if (changes.length !== 3) other.push(`파일 ${changes.length}개`);
     const titles = fs.readdirSync(path.join(ROOT, 'docs')).map((f) => fs.readFileSync(path.join(ROOT, 'docs', f), 'utf8')).join('\n').split(/\r?\n/).filter((l) => /^#/.test(l)).join('\n').toLowerCase();
-    const look = text.slice(text.indexOf('how a thing is made:'), text.indexOf('**Every command'));
-    for (const [, w] of look.matchAll(/`([^`\w]+|3d)`/g)) if (!titles.includes(w)) other.push(`help.mjs ${w}: 그런 제목이 없음`);
-    return [['AGENTS.md 의 함수 목록이 실제와 같음', bad.join('\n     ')], ['AGENTS.md 의 본보기가 works/stars 와 같고, 찾아보라는 낱말이 있음', other.join('\n     ')]];
+    const look = text.slice(text.indexOf('or how to make: ') + 16, text.indexOf('**Every command')).trim().replace(/\.$/, '').split(' · ').map((w) => w.replace(/ \(.*$/, '').trim());
+    if (look.length < 15) other.push(`찾아보라는 낱말이 ${look.length}개뿐`);
+    for (const w of look) if (!titles.includes(w)) other.push(`help.mjs ${w}: 그런 제목이 없음`);
+    // (the name of one thing: that, and not every name with these letters in it)
+    const line = spawnSync(process.execPath, [path.join(ROOT, 'tools/help.mjs'), 'line'], { encoding: 'utf8' }).stdout;
+    const odd = [/^line\(/m.test(line) ? '' : 'line 이 없음', /guideline|outline/i.test(line) ? '글자만 같은 이름이 나옴' : ''].filter(Boolean);
+    return [['help.mjs: 이름을 물으면 그것만', odd.join(', ') + (odd.length ? '\n' + line : '')], ['AGENTS.md 의 함수 목록이 실제와 같음', bad.join('\n     ')], ['AGENTS.md 의 본보기가 works/stars 와 같고, 찾아보라는 낱말이 있음', other.join('\n     ')]];
 }

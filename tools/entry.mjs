@@ -1,22 +1,25 @@
 // Runs a work in the real Entry: opens the editor of playentry.org without logging in, loads the work
 // there, runs its test.mjs with a clock that counts frames, then does the heaviest part of the test once more
 // in real time and measures the speed. Nothing is saved or sent: requests that would change something are stopped.
-//   node tools/entry.mjs works/<name> [--seconds 4]
+//   node tools/entry.mjs works/<name> [--seconds 4] [--test works/<name>/other.mjs]
 //   node tools/entry.mjs works/<name> --no-test [--keys right,space]     lets it run by itself, with these keys held
 //   node tools/entry.mjs works/<name> --open       opens it in a window for the person to play and to look at the blocks
 // Writes out/<name>-엔트리.png (the pictures the test takes, and the blocks). Needs the internet.
 // Part of the Entry AI kit. Made by spyoham.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import url from 'node:url';
 import zlib from 'node:zlib';
 import { buildWork, report } from './build.mjs';
-import { plays } from './check.mjs';
+import { plays, seenFile, strange } from './check.mjs';
+import { unlike } from './tiny.js';
 import { checkCredit, ROOT } from './credit.mjs';
 import { readEnt, findAsset } from './runner/ent.js';
-import { openBrowser, letGo } from './browser.mjs';
+import { openBrowser, letGo, awake } from './browser.mjs';
 import { keyCode } from './builtins.mjs';
 import { stillDraft } from './draft.mjs';
+import { verdict } from './cost.mjs';
 import { once } from './history.mjs';
 
 const EDITOR = 'https://playentry.org/ws/new';
@@ -24,13 +27,33 @@ const HERE = 'https://playentry.org/__kit/';        // answered from this comput
 const TYPES = { png: 'image/png', jpg: 'image/jpeg', svg: 'image/svg+xml', mp3: 'audio/mpeg', wav: 'audio/wav', mjs: 'text/javascript', js: 'text/javascript' };
 const TOOLS = path.join(ROOT, 'tools');
 
+/** how much of this computer OTHER programs take: const done = await load(); … ; await done() -> { cores, of, busy }. null when it cannot be told */
+async function others(browser) {
+    const cdp = await browser.newBrowserCDPSession().catch(() => null);
+    const now = async () => {
+        const [busy, idle] = os.cpus().reduce(([a, b], { times: t }) => [a + t.user + t.nice + t.sys + t.irq, b + t.idle], [0, 0]), me = process.cpuUsage();
+        const own = (await cdp.send('SystemInfo.getProcessInfo')).processInfo.reduce((a, p) => a + p.cpuTime * 1000, (me.user + me.system) / 1000);
+        return { busy, all: busy + idle, own };
+    };
+    return async () => {
+        const a = cdp && await now().catch(() => null);
+        return async () => {
+            const b = a && await now().catch(() => null), of = os.cpus().length;
+            if (!b || b.all <= a.all) return null;
+            const time = (b.all - a.all) / of, own = (b.own - a.own) / time, cores = Math.max(0, (b.busy - a.busy) / time - own);
+            return { cores, own, of, busy: cores > Math.min(4, of * 0.25) };
+        };
+    };
+}
+
 checkCredit();
 const args = process.argv.slice(2);
 const opt = (k, d) => { const i = args.indexOf('--' + k); return i >= 0 ? args[i + 1] : d; };
 let built;
-try { built = await buildWork(args.find((a, i) => !a.startsWith('--') && !['--seconds', '--keys'].includes(args[i - 1]))); } catch (e) { report(e); }
+try { built = await buildWork(args.find((a, i) => !a.startsWith('--') && !['--seconds', '--keys', '--test'].includes(args[i - 1]))); } catch (e) { report(e); }
+strange(args, ['--open', '--no-test', '--keys', '--seconds', '--test']);
 const { project, files } = await readEnt(new Uint8Array(fs.readFileSync(built.file)), (b) => new Uint8Array(zlib.gunzipSync(b)));
-const testFile = path.join(built.dir, 'test.mjs');
+const testFile = path.resolve(opt('test', path.join(built.dir, 'test.mjs')));
 const open = args.includes('--open'), hasTest = fs.existsSync(testFile) && !args.includes('--no-test');
 
 // the pictures and sounds of the work get addresses that are answered from the .ent
@@ -65,8 +88,9 @@ try {
         return route.continue();
     });
     await page.addInitScript(clock);
-    console.log('엔트리 만들기 화면을 엽니다 (로그인하지 않고, 저장하지 않음)…');
+    if (process.stdout.isTTY || open) console.log('엔트리 만들기 화면을 엽니다 (로그인하지 않고, 저장하지 않음)…');
     await page.goto(EDITOR, { waitUntil: 'domcontentloaded', timeout: 60000 });
+    const ready = open ? null : awake(browser);
     await page.waitForFunction(() => typeof Entry !== 'undefined' && Entry.variableContainer && Entry.playground?.object && Entry.isLoadProject === true, null, { timeout: 90000 });
     await page.waitForTimeout(1500);
 
@@ -83,13 +107,20 @@ try {
         await letGo(browser);
         process.exit(code);
     }
-    console.log(`불러옴: 오브젝트 ${loaded.objects}개, 블록 ${loaded.blocks}개`);
 
     const shots = [];
-    let busy = null, played = null;
+    let busy = null, played = null, around = null;
+    const load = await others(browser), pause = (ms) => new Promise((r) => { setTimeout(r, ms); });
+    let seen = null;
+    try { seen = JSON.parse(fs.readFileSync(seenFile(built.id), 'utf8')); } catch { /* no check with pictures yet */ }
     const seconds = Number(opt('seconds', 4));
+    await ready;
     if (hasTest) {
-        const r = await page.evaluate(async ({ here, seed, names, plays }) => (await import(here + 'entry-page.js')).test(here + 'test.mjs', { seed, names, plays }), { here: HERE, seed: 1, names: built.names, plays: await plays(built, testFile) ?? [] });
+        // (how fast this computer is at its best: entry-page.js)
+        const paceFile = path.join(ROOT, 'out', '.cache', 'pace.json');
+        let known = null;
+        try { known = JSON.parse(fs.readFileSync(paceFile, 'utf8')).ms; } catch { /* the first time */ }
+        const r = await page.evaluate(async ({ here, seed, names, plays, known }) => { const m = await import(here + 'entry-page.js'); m.fullPace(known); return m.test(here + 'test.mjs', { seed, names, plays }); }, { here: HERE, seed: 1, names: built.names, plays: await plays(built, testFile) ?? [], known });
         shots.push(...r.shots);
         for (const l of r.logs) console.log('  [test] ' + l);
         const tell = (title, list) => { if (list.length) { code = 1; console.log(title); for (const x of list) console.log('  ' + x); } };
@@ -99,10 +130,22 @@ try {
         console.log(`시험: 실제 엔트리에서 ${r.frame}프레임`);
         busy = r.heaviest;
         if (busy) {
-            const ms = busy.tick + busy.draw, limit = 1000 / r.want, one = (v) => v.toFixed(1);
-            console.log(`한 프레임의 계산: ${r.scenes.map((s) => `${r.scenes.length > 1 ? `${s.name} ` : ''}보통 ${one(s.usual)} ms`).join(' · ')}, 가장 무거운 1초 ${one(busy.tick)} ms (그리기 ${one(busy.draw)} ms), 한도 ${limit.toFixed(0)} ms → ${ms > limit ? `느림: 초당 ${(1000 / ms).toFixed(0)}프레임쯤. AGENTS.md 의 "Speed" 대로 줄입니다` : ms > limit * 0.6 ? '한도 안: 느린 컴퓨터에서는 끊길 수 있음' : '넉넉함'}`);
-            played = r.errors.length || r.testError ? null : await page.evaluate(async ({ here, seconds }) => (await import(here + 'entry-page.js')).replay(seconds), { here: HERE, seconds });
-            if (played) console.log(`속도: 초당 ${played.fps.toFixed(0)}프레임 (작품 속도 ${played.want}). 시험이 한 그대로, 가장 붐비는 ${played.seconds.toFixed(0)}초${r.scenes.length > 1 ? `(장면 ${played.scene})` : ''}를 실제 시간으로 돌려 잰 것`);
+            const measure = async () => { const done = await load(), p = await page.evaluate(async ({ here, seconds }) => (await import(here + 'entry-page.js')).replay(seconds), { here: HERE, seconds }); return [p, await done()]; };
+            if (!r.errors.length && !r.testError) [played, around] = await measure();
+            // the computer was slow all the time, and the work too: once more when it has calmed down
+            if (played?.slow > 1 && played.fps < played.want * 0.95) {
+                for (let i = 0; i < (around?.busy ? 20 : 3); i++) { const done = await load(); await pause(1000); if (!(await done())?.busy) break; }
+                const [p, a] = await measure();
+                if (p && (p.slow < played.slow || p.fps > played.fps)) [played, around] = [p, a];
+            }
+            if (played) { fs.mkdirSync(path.dirname(paceFile), { recursive: true }); fs.writeFileSync(paceFile, JSON.stringify({ ms: played.full })); }
+            if (process.env.ENTRY_AI_KIT_DEBUG) console.log('재기: ' + JSON.stringify({ ...played, around }));
+            const one = (v) => v.toFixed(1), limit = 1000 / r.want, say = (ms) => verdict(ms, r.want, { here: '이 컴퓨터' });
+            // (Entry's own code suffers less from a slow core than bare arithmetic)
+            const usual = (ms) => ms / played.slow ** 0.8, where = played && `시험의 가장 붐비는 ${played.seconds.toFixed(0)}초${r.scenes.length > 1 ? `(장면 ${played.scene})` : ''}`;
+            if (played && (played.slow === 1 || played.fps >= played.want * 0.85)) console.log(`속도: ${where}에 초당 ${played.fps.toFixed(0)}프레임 (작품 속도 ${played.want}). 한 프레임의 계산과 그리기 ${one(usual(played.tick + played.draw))} ms, 가장 무거운 1초 ${one(usual(played.worst))} ms (한도 ${limit.toFixed(0)}) → ${say(usual(played.worst))}`);
+            else if (played) console.log(`속도: ${around?.busy ? `다른 프로그램이 이 컴퓨터를 많이 쓰고 있어(코어 ${around.of}개 가운데 ${Math.round(around.cores)}개)` : `이 컴퓨터가 지금 평소의 ${Math.round(100 / played.slow)}% 빠르기로만 돌아`} 제대로 잴 수 없었습니다. ${where}에 나온 값은 초당 ${played.fps.toFixed(0)}프레임이지만 평소 빠르기라면 ${Math.min(played.want, 1000 / usual(played.tick + played.draw)).toFixed(0)}프레임쯤입니다 (작품 속도 ${played.want}). 나온 값 때문에 작품의 속도나 개수를 줄이지 않습니다`);
+            else console.log(`한 프레임의 계산: ${r.scenes.map((x) => `${r.scenes.length > 1 ? `${x.name} ` : ''}${one(x.usual)} ms`).join(' · ')}, 가장 무거운 1초 ${one(busy.tick)} + 그리기 ${one(busy.draw)} ms (한도 ${limit.toFixed(0)}) → ${say(busy.tick + busy.draw)}`);
             if (played) tell('실제 시간으로 돌릴 때 난 오류:', played.errors);
         }
     }
@@ -111,8 +154,7 @@ try {
     if (!played) shots.push(...s.shots);
     if (s.errors.length) { code = 1; console.log('실제 엔트리에서 난 오류:'); for (const e of s.errors) console.log('  ' + e); }
     if (!played) console.log(`속도${opt('keys') ? '' : ' (첫 화면을 아무것도 누르지 않고 돌린 것: 하는 동안의 속도가 아님)'}: 초당 ${s.fps.toFixed(0)}프레임 (작품 속도 ${s.want}), 계산 한 프레임에 평균 ${s.tick.toFixed(1)} ms / 최대 ${s.worst.toFixed(1)} ms, 그리기 ${s.draw.toFixed(1)} ms (이 컴퓨터에서, ${seconds}초 동안)`);
-    const now = played ?? s;
-    if (now.fps < now.want * 0.85) console.log(now.tick + now.draw < 600 / now.want ? '  (계산과 그리기는 한도 안입니다. 이 컴퓨터가 지금 다른 일로 바빠서 느리게 나온 것이니 작품을 고칠 것은 없습니다)' : '  주의: 실제 엔트리에서는 느립니다 (node tools/help.mjs 느림)');
+    if (!played && s.fps < s.want * 0.85) console.log(s.tick + s.draw < 600 / s.want ? '(계산과 그리기는 한도 안입니다. 이 컴퓨터가 지금 다른 일로 바빠서 느리게 나온 것이니 작품을 고칠 것은 없습니다)' : '주의: 실제 엔트리에서는 느립니다 (node tools/help.mjs 느림)');
 
     // the blocks as a person sees them
     const blocks = [];
@@ -139,7 +181,16 @@ try {
     }, { shots: shots.slice(0, 9), blocks });
     const picture = path.join(ROOT, 'out', built.id + '-엔트리.png');
     await sheet.locator('#s').screenshot({ path: picture });
-    console.log(`그림: ${path.relative(process.cwd(), picture)}`);
+    // does it look as in the check?
+    const tests = played || busy ? shots.slice(0, 9) : [];
+    let same = '';
+    if (seen?.shots?.length && tests.length === seen.shots.length) {
+        const looks = await page.evaluate(async ({ here, images }) => { const { tiny } = await import(here + 'tiny.js'); return Promise.all(images.map(tiny)); }, { here: HERE, images: tests.map((x) => x.image) });
+        const off = looks.map((l, i) => [i, unlike(l, seen.shots[i].look)]).filter(([i, share]) => share > (seen.shots[i].covered ? 0.25 : 0.025));
+        if (process.env.ENTRY_AI_KIT_DEBUG) console.log(looks.map((l, i) => `${seen.shots[i].name} ${(unlike(l, seen.shots[i].look) * 100).toFixed(1)}%${seen.shots[i].covered ? ' (덮임)' : ''}`).join(' · '));
+        same = off.length ? ` — check 의 그림과 다르게 보이는 것: ${off.map(([i]) => `${i + 1}. ${seen.shots[i].name}`).join(', ')}. 열어서 견줍니다` : ' (모두 check 의 그림과 같음: 열어 보지 않아도 됩니다)';
+    }
+    console.log(`그림: ${path.relative(process.cwd(), picture).replaceAll('\\', '/')}${same}`);
     console.log(code ? '결과: 실패' : '결과: 통과 (실제 엔트리)');
     if (!code && stillDraft(built)) console.log('아직 처음 통과한 그대로인 초안입니다: check 가 적어 준 한 번의 손보기(빈 곳, 나중에 나오는 새것, 스스로 적은 "남은 문제")를 하고 끝냅니다');
     else if (!code && once(built.dir, 'left')) console.log("보고하기 전에: '남은 문제'나 '더하면 좋을 것'으로 적으려는 것 가운데 스스로 고칠 수 있는 것(겹침, 작은 글, 빠진 것)은 지금 edit 하나로 고칩니다. 없으면 그대로 보고합니다");

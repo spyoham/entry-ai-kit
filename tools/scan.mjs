@@ -41,7 +41,8 @@ export function breakTexts(source, { scripts }, boxes, says) {
     };
     for (const { ids, bodies } of scripts) for (const [i, b] of bodies.entries()) visit(b, (n) => {
         if (n.type !== 'CallExpression') return;
-        if (n.callee.name === 'write' && i === 0 && ids.every((id) => boxes[id])) put(n.arguments[0], boxes[ids[0]]);
+        if (n.callee.name === 'write' && n.arguments.length === 2) { const box = boxes[n.arguments[0]?.value]; if (box) put(n.arguments[1], box); }
+        else if (n.callee.name === 'write' && i === 0 && ids.every((id) => boxes[id])) put(n.arguments[0], boxes[ids[0]]);
         if (n.callee.name === 'talk') put(n.arguments[1], says);
     });
     let out = '', at = 0;
@@ -65,7 +66,7 @@ export function backgroundsBehind(objects, { scripts }, firstScene) {
         if (!hidden.length) continue;
         objects.splice(at, 1);
         objects.splice(objects.indexOf(hidden.at(-1)) + 1, 0, p);
-        told.push(`work.mjs: 배경 '${p.id}' 이(가) ${hidden.slice(0, 5).map((o) => `'${o.id}'`).join(', ')}${hidden.length > 5 ? ` 등 ${hidden.length}개` : ''} 을(를) 늘 가리게 되어 맨 뒤로 옮겨 만들었습니다 (objects 는 앞에 있는 것부터). 고칠 것은 없습니다`);
+        told.push(`work.mjs: 배경 '${p.id}' 이(가) ${hidden.slice(0, 5).map((o) => `'${o.id}'`).join(', ')}${hidden.length > 5 ? ` 등 ${hidden.length}개` : ''} 을(를) 늘 가리게 되어 맨 뒤로 옮겨 만들었습니다 (objects 는 앞에 있는 것부터)`);
     }
     return told;
 }
@@ -82,7 +83,7 @@ export function platesBehind(objects, { scripts }, firstScene) {
         if (!on.length) continue;
         objects.splice(at, 1);
         objects.splice(objects.indexOf(on.at(-1)) + 1, 0, p);
-        told.push(`work.mjs: 판 '${p.id}' 이(가) ${on.map((o) => `'${o.id}'`).join(', ')} 을(를) 늘 가리게 되어 그 뒤로 옮겨 만들었습니다 (objects 는 앞에 있는 것부터). 고칠 것은 없습니다`);
+        told.push(`work.mjs: 판 '${p.id}' 이(가) ${on.map((o) => `'${o.id}'`).join(', ')} 을(를) 늘 가리게 되어 그 뒤로 옮겨 만들었습니다 (objects 는 앞에 있는 것부터)`);
     }
     return told;
 }

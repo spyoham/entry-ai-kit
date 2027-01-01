@@ -13,6 +13,33 @@ export function moment(from, a, m = 0, s = 0) {
 /** the day and time at which every test begins, on every computer */
 export const BEGINS = () => new Date(2026, 0, 1, 9).getTime();
 
+const OWN = new Set(['Math', 'Number', 'String', 'Boolean', 'Array', 'Object', 'Set', 'Map', 'JSON', 'Date', 'undefined', 'NaN', 'Infinity', 'isNaN', 'parseInt', 'parseFloat']);
+const brief = (v) => (Array.isArray(v) ? `[${v.slice(0, 8).map(brief).join(', ')}${v.length > 8 ? ` … ${v.length}개` : ''}]` : typeof v === 'number' ? String(Math.round(v * 1000) / 1000) : typeof v === 'string' ? `'${v.length > 30 ? v.slice(0, 30) + '…' : v}'` : String(v));
+/** is it so? cond: a value, a function, or a text about the work's variables, lists (from 0) and objects: 'score >= 150 && hero.x > 0 && rock$hp < 3'. → { ok, now: what these are } */
+export function judge(t, cond) {
+    if (typeof cond === 'function') return { ok: !!cond(t), now: '' };
+    if (typeof cond !== 'string') return { ok: !!cond, now: '' };
+    const bare = cond.replace(/'[^']*'|"[^"]*"|`[^`]*`/g, (m) => ' '.repeat(m.length));
+    if (/(^|[^=!<>])=(?![=>])/.test(bare)) throw new Error(`'${cond}': 견줄 때는 === 를 씁니다`);
+    const seen = new Map(), find = (name) => {
+        if (!seen.has(name)) { let v; try { v = t.get(name); } catch (e) { if (name === 't') return t; const own = name.match(/^(.+)\$(.+)$/); try { v = own ? t.object(own[1]).vars[own[2]] : t.object(name); } catch { throw e; } if (v === undefined) throw e; } seen.set(name, v); }
+        return seen.get(name);
+    };
+    const ok = !!new Function('$', `with ($) { return (${cond}\n); }`)(new Proxy({}, { has: (_, k) => typeof k === 'string' && !OWN.has(k), get: (_, k) => (k === Symbol.unscopables ? undefined : find(k)) }));
+    const now = [];
+    if (!ok) for (const [, name, more] of bare.matchAll(/(?<![\w$가-힣.])([A-Za-z_$가-힣][\w$가-힣]*)((?:\.[\w$가-힣]+(?![\w$가-힣]*\()|\[\d+\])*)/g)) {
+        if (!seen.has(name)) continue;
+        let v = seen.get(name), path = name;
+        for (const [step, key, i] of more.matchAll(/\.([\w$가-힣]+)|\[(\d+)\]/g)) { if (v === undefined || v === null) break; v = v[key ?? i]; path += step; }
+        if (v !== null && typeof v === 'object' && !Array.isArray(v)) continue;
+        const s = `${path} ${brief(v)}`;
+        if (!now.includes(s)) now.push(s);
+    }
+    return { ok, now: now.slice(0, 6).join(', ') };
+}
+/** what is told when it is not so */
+export const untrue = (cond, message, now) => (message ?? (typeof cond === 'string' ? `${cond} 이(가) 아님` : '기대와 다름')) + (now ? ` (지금 ${now})` : '');
+
 /** a variable that may not be there */
 const known = (t, name) => { try { return t.get(name); } catch { return undefined; } };
 
@@ -23,6 +50,16 @@ export const STEPS = {
         for (const k of had) if (!want.includes(k)) this.keyUp(k);
         for (const k of want) if (!had.includes(k)) this.keyDown(k);
         this._holds = want;
+        return this;
+    },
+    /** lets time pass until it is so (cond as in expect), at most that many seconds: then it counts as a failure. each(): done before every frame */
+    until(cond, seconds = 20, each) {
+        const from = this.frame, most = Math.round(seconds * this._fps);
+        for (let r; !(r = judge(this, cond)).ok;) {
+            if (this.frame - from >= most || !this.running) { this._wrong(`t.until: ${Math.round((this.frame - from) / this._fps * 10) / 10}초를 기다려도 ` + untrue(cond, undefined, r.now).replace(/^기대와 다름/, '그렇게 되지 않음')); break; }
+            each?.(this);
+            this.frames(1);
+        }
         return this;
     },
     /** passes n lines of talk() as a reader does; without n: until there is something to choose or nobody speaks any more */

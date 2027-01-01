@@ -1,7 +1,7 @@
 // A work full of faults that no error tells: tools/selftest/hints.mjs looks whether check.mjs names them all.
 import { sprite, textBox, button, pic } from '../../kit.mjs';
 export default {
-    name: '흠 있는 작품', scenes: ['장면 1', '둘째'],
+    name: '흠 있는 작품', scenes: ['장면 1', '둘째', '셋째'],
     objects: [
         // a background in front of everything, that no code touches: the build puts it behind
         sprite('back', { pictures: [pic.rect(480, 270, '#3a2040')] }),
@@ -59,5 +59,17 @@ export default {
         sprite('sign', { scene: '둘째', x: -110, y: -30, pictures: [pic.panel(160, 40, { color: '#1b1b3a' })] }),
         sprite('plate', { scene: '둘째', x: 120, y: 10, pictures: [pic.panel(140, 34, { color: '#1b1b3a' })] }),
         sprite('back2', { scene: '둘째', pictures: [pic.scene('pattern', { color: '#22577a' })] }),
+        // the third: a text across the lower border of a panel that is drawn in the background, one over its right border; and what is meant so: on lined
+        // paper, over the floor that goes through the whole picture, on a button with a shine, a border between two lines of a text
+        textBox('ruled', { scene: '셋째', text: '테두리에 걸친 글', x: 110, y: -84, fontSize: 13, color: '#203040' }),
+        textBox('poking', { scene: '셋째', text: '오른쪽으로 삐져나간 글', x: 150, y: 60, fontSize: 13, color: '#203040' }),
+        textBox('lined', { scene: '셋째', text: '줄 친 종이의 글', x: -140, y: 6, fontSize: 15, color: '#203040' }),
+        textBox('floor', { scene: '셋째', text: '바닥 위에 쓴 글', x: -120, y: -115, fontSize: 15, color: '#203040' }),
+        textBox('shiny', { scene: '셋째', text: '빛나는 단추', x: -140, y: 100, fontSize: 15, color: '#ffffff' }),
+        textBox('between', { scene: '셋째', text: '줄 사이\n줄 아래', x: 100, y: 20, fontSize: 13, color: '#203040', lineBreak: true, width: 80, height: 34 }),
+        sprite('wall', { scene: '셋째', pictures: [pic.svg(480, 270, `<rect width="480" height="270" fill="#dfe8f2"/><rect y="250" width="480" height="20" fill="#8d6e4f"/>
+<rect x="280" y="20" width="140" height="200" rx="8" fill="#fff" stroke="#8090a0" stroke-width="2"/><path d="M290 122.5 H410" stroke="#8090a0" stroke-width="1.6"/>
+<rect x="20" y="70" width="160" height="150" fill="#fffdf5"/>${[90, 110, 130, 150, 170, 190, 210].map((y) => `<path d="M20 ${y} H180" stroke="#7fa8d8" stroke-width="1.5"/>`).join('')}
+<rect x="40" y="18" width="120" height="34" rx="8" fill="#3a6fd8"/><rect x="42" y="20" width="116" height="15" rx="7" fill="#fff" opacity=".4"/>`)] }),
     ],
 };

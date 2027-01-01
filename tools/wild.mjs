@@ -91,7 +91,7 @@ export async function wild(built, load, { plays = 5, seconds = 40, patience = 50
         for (const m of run.missing) if (!told.has(m)) { told.add(m); problems.push(`없는 소리를 냄 (아무 소리도 안 남): ${m}`); }
         for (const [type] of run.vm.unknown) if (!told.has(type) && !SHAPES[type]?.group) { told.add(type); problems.push(`모르는 블록 ${type}`); }
         const costs = run.costs.slice().sort((a, b) => a - b), usual = costs[Math.floor(costs.length * 0.9)] ?? 0, limit = 1000 / run.vm.fps;
-        if (usual > limit * 1.2 && !told.has('slow') && !run.forFaster) { told.add('slow'); hints.push(`마구 눌러 볼 때 느려짐: 한 프레임에 ${Math.round(usual)} ms (한도 ${Math.round(limit)} ms), 많이 쓰는 곳: ${run.costOf.slice().sort((a, b) => b.ms - a.ms).slice(0, 3).map((c) => c.name).join(', ')}`); }
+        if (usual > limit * 1.1 && !told.has('slow') && !run.forFaster) { told.add('slow'); hints.push(`마구 눌러 볼 때 느려짐: 한 프레임에 ${Math.round(usual)} ms (한도 ${Math.round(limit)} ms), 많이 쓰는 곳: ${run.costOf.slice().sort((a, b) => b.ms - a.ms).slice(0, 3).map((c) => c.name).join(', ')}`); }
         for (const h of run.stale) if (!told.has(h)) { told.add(h); hints.push(h); }
         for (const id of run.vm.tooManyClones ?? []) if (!told.has('clones ' + id)) { told.add('clones ' + id); hints.push(`마구 눌러 볼 때 오브젝트 ${id}의 복제본이 360개를 넘음`); }
     }

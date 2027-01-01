@@ -64,7 +64,7 @@ export async function checkScreens() {
     const small = fs.mkdtempSync(path.join(os.tmpdir(), 'entry-ai-kit-'));
     try {
         const kit = url.pathToFileURL(path.join(ROOT, 'tools/kit.mjs')).href;
-        const build = async (work, main, host) => { fs.writeFileSync(path.join(small, 'work.mjs'), `import { sprite, pic, ambient, title, button, hud } from ${JSON.stringify(kit)};\nexport default ${work};\n`); fs.writeFileSync(path.join(small, 'main.js'), main); const r = await buildWork(small, { out: path.join(small, 'x.ent') }); return Object.assign(new Run(await loadEnt(r.file), { names: r.names, host, watch: r.watch }), { told: r.warnings, dull: function () { return livelyHints(r.watch, [this.lively.told]); } }); };
+        const build = async (work, main, host) => { fs.writeFileSync(path.join(small, 'work.mjs'), `import { sprite, pic, ambient, title, button, hud } from ${JSON.stringify(kit)};\nexport default ${work};\n`); fs.writeFileSync(path.join(small, 'main.js'), main); const r = await buildWork(small, { out: path.join(small, 'x.ent') }); return Object.assign(new Run(await loadEnt(r.file), { names: r.names, host, watch: r.watch }), { told: r.warnings, notes: r.notes.map((n) => n.text), dull: function () { return livelyHints(r.watch, [this.lively.told]); } }); };
         const code = `let left = 1, n = 0;\non('scene', 'a', function () { left = 1; n = 0; while (left > 0) { left -= 1 / FPS; nextFrame(); } waitUntil(key('space')); scene('장면 1'); });\non('scene', 'b', function () { while (left > 0) { n += 1; waitSec(0.2); } });\n`;
         const one = await build(`{ name: 'x', objects: [sprite('a', { pictures: [pic.circle(20, '#fff')] }), sprite('b', { pictures: [pic.circle(20, '#000')] })] }`, code);
         one.frames(100).press('space', 2).frames(100);
@@ -81,7 +81,7 @@ export async function checkScreens() {
         // (a display that says no scene goes where its numbers change: not where a game is only made ready)
         const stands = async (scenes, items, main) => {
             const r = await build(`{ name: 'x', scenes: ${JSON.stringify(scenes)}, objects: [${scenes[0] === '제목' ? "title('가나'), " : ''}${scenes.map((c, i) => `sprite('s${i}', { scene: '${c}', pictures: [pic.circle(20, '#fff')] })`)}, hud([${items}])] }`, 'let n = 0;\nfunction more() { n += 1; }\n' + main), t = r.vm.targets.find((x) => /^hud\d+$/.test(x.id));
-            return `${r.vm.scenes.find((x) => x.id === t.sceneId).name} ${r.told.filter((w) => /hud 는 그 값/.test(w)).length}`;
+            return `${r.vm.scenes.find((x) => x.id === t.sceneId).name} ${r.notes.filter((w) => /hud 는 그 값/.test(w)).length}`;
         };
         const N = "{ label: '수', value: 'n' }", MORE = "', function () { more(); });\n", where = [
             await stands(['제목', '고르기', '놀이'], N, "on('scene', 's1', function () { n = 0; });\non('scene', 's2" + MORE), await stands(['제목', '놀이', '끝'], N, "on('scene', 's1" + MORE), await stands(['놀이', '끝'], N, "on('scene', 's0" + MORE),
@@ -119,6 +119,15 @@ on('clone', 'rock', function (k) { costume(k); goto(rand(-200, 200), 150); show(
         const tune = await build(`{ name: 'x', scenes: ['가', '나'], objects: [sprite('a', { scene: '가', pictures: [pic.circle(20, '#fff')] }), sprite('b', { scene: '나', pictures: [pic.circle(20, '#fff')] })] }`, `on('scene', 'b', function () { for (;;) { soundWait('bgm_happy'); } });
 on('key:n', 'a', function () { nextScene(); });`);
         if (!tune.told.some((w) => /bgm\('happy'\)/.test(w))) bad.push(`soundWait 로 되풀이하는 음악을 알리지 않음: ${tune.told}`);
+        // clones that all go to one place: told that they lie in a heap, and not with keepApart(…); what comes in a heap is meant so
+        const flock = (more, from = 'rand(-220, 220), rand(-110, 110)') => build(`{ name: 'x', objects: [sprite('mob', { visible: false, pictures: [pic.rect(50, 30, '#fff')] }), sprite('back', { pictures: [pic.rect(480, 270, '#224466')] })] }`, `on('start', 'mob', function () { for (let i = 1; i <= 8; i++) { cloneSelf(i); } });
+on('clone', 'mob', function (i) { goto(${from}); show(); for (;;) { let d = dist(x(), y(), 0, 0); if (d > 4) { moveX(-x() / d * 1.6); moveY(-y() / d * 1.6); } ${more} } });`);
+        const flocks = [];
+        for (const a of [[''], ['keepApart(40);'], ['', '100 + i * 5, 60']]) { const run = await flock(...a), h = run.frames(900).dull().filter((t) => /mob 의 복제본이 한 덩어리로 겹침.*keepApart\(30\)/.test(t)).length, c = run.object('mob').clones; flocks.push(h, Math.min(...c.flatMap((p, i) => c.slice(0, i).map((q) => Math.hypot(p.x - q.x, p.y - q.y)))) > 25); if (run.errors.length) bad.push(run.errors[0]); }
+        if (flocks.join() !== '1,false,0,true,0,false') bad.push(`한곳으로 모이는 복제본: ${flocks} (바란 것 1,false,0,true,0,false)`);
+        // heroes at the right look to the left, but not when there are letters on them
+        const title2 = await build("{ name: 'x', scenes: ['제목', '게임'], objects: [title('가나', { heroes: [pic.thing('bird'), pic.svg(40, 40, '<rect width=\"40\" height=\"40\" fill=\"#fff\"/><text x=\"20\" y=\"28\">5</text>'), pic.thing('bat'), pic.thing('fish')] }), sprite('a', { scene: '게임', pictures: [pic.circle(20, '#fff')] })] }", 'let n = 0;\n'), ways = [1, 2, 3, 4].map((i) => 'title_hero' + i).map((id) => title2.frames(3).object(id)).map((o) => [Math.sign(o.x), o.direction > 180]);
+        if (ways.some(([side, left], i) => left !== (side > 0 && i !== 1))) bad.push(`제목 주인공이 보는 쪽: ${JSON.stringify(ways)}`);
         // a press goes through what an effect holds over an object, also to something without a press of its own, and not beside it
         const under = await build(`{ name: 'x', objects: [sprite('pet', { pictures: [pic.circle(80, '#fff')] }), sprite('back', { pictures: [pic.rect(480, 270, '#224466')] })] }`, `let n = 0, wide = 0;\non('objectClick', 'pet', function () { n += 1; popup('쓰다듬었어요 쓰다듬었어요', x(), y() - 20); burst(x(), y(), 'heart', 20); wide += 1; });\n`);
         under.frames(5).click('pet').frames(8).click('pet').frames(8).click(0, 0).frames(8);

@@ -10,6 +10,8 @@ export default {
         sprite('shot', { visible: false, pictures: [pic.circle(6, '#ff0')] }),
         sprite('bomb', { visible: false, pictures: [pic.circle(9, '#fff')] }),
         textBox('label', { text: '색', color: '#ffffff' }),
+        textBox('say1', { text: '-', y: 60, color: '#ffffff' }), textBox('say2', { text: '-', y: 80, color: '#ffffff' }),
+        textBox('card', { text: '누르는 글', x: 150, y: -80, color: '#000000' }), sprite('paper', { x: 150, y: -80, pictures: [pic.rect(90, 40, '#fff')] }),
         sprite('back2', { scene: '둘째', pictures: [pic.rect(480, 270, '#223')] }),
     ],
 };

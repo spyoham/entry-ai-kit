@@ -26,20 +26,21 @@ import { Renderer } from './runner/render.js';
 import { Overlay, OVERLAY_CSS } from './runner/ui.js';
 import { measureTextBox, textBounds } from './runner/text.js';
 import { Eyes } from './eyes.js';
+import { tiny } from './tiny.js';
 
 const TYPES = { png: 'image/png', jpg: 'image/jpeg', svg: 'image/svg+xml' };
 const AUTO = [5, 60, 180, 420, 900];        // when the test takes no pictures itself
 const MOST = 9;
 
 // record: { shot, every, count }: from the shot of that name on a picture every so many frames, laid in #frames (tools/thumb.mjs)
-window.runTest = async ({ test, frames, seed, all, quiet, tessvm, plays, names, watch = null, added = [], drawn = null, record = null }) => {
+window.runTest = async ({ test, frames, seed, all, quiet, tessvm, plays, names, watch = null, added = [], ready = [], drawn = null, own: byHand = [], record = null }) => {
     const style = document.createElement('style');
     style.textContent = OVERLAY_CSS;
     document.head.append(style);
     const { project, files } = await readEnt(new Uint8Array(await (await fetch('/work.ent')).arrayBuffer()));
     const run = new Run(project, { seed, tessvm, start: false, names, watch, plays, searching: false, host: { measureText: measureTextBox } });
     run.bounds = textBounds;
-    run.tell = { all, quiet, added, drawn };
+    run.tell = { all, quiet, added, ready, drawn };
     const vm = run.vm;
     await loadAssets(vm.model, async (asset, kind) => {
         const hit = kind === 'image' && findAsset(files, asset, kind);
@@ -52,7 +53,7 @@ window.runTest = async ({ test, frames, seed, all, quiet, tessvm, plays, names, 
     const overlay = new Overlay(stage, vm);
     overlay.setScale(1);
     const shots = [];
-    const eyes = new Eyes(renderer, vm);
+    const eyes = new Eyes(renderer, vm, byHand);
     // the screen of pixels ($SCREEN, seen only with an extension that runs works faster): as it is at the moment of the picture
     const pixelList = vm.model.lists.findIndex((v) => v.name === '$SCREEN');
     let version = 0;
@@ -72,7 +73,7 @@ window.runTest = async ({ test, frames, seed, all, quiet, tessvm, plays, names, 
         const image = renderer.snapshot();
         if (vm.askToken) overlay.showAsk(false);
         overlay.update();
-        shots.push({ name, frame: run.frame, early: early(), image, over: overlay.root.cloneNode(true) });
+        shots.push({ name, frame: run.frame, early: early(), image, over: overlay.root.cloneNode(true), covered: overlay.covers.length > 0 || vm.windows?.some((w) => w.visible) || pixelList >= 0 });
         eyes.look(name, (id) => !added.includes(id), overlay.covers);
         overlay.hideAsk();
     });
@@ -119,7 +120,7 @@ window.runTest = async ({ test, frames, seed, all, quiet, tessvm, plays, names, 
         sheet.append(figure);
         await img.decode();
     }));
-    return { shots: shots.length, summary: run.summary({ all, quiet, added }), unknown: [...new Set(vm.unknown.map(([t]) => t))], errors: run.errors, failed: run.failed, missing: run.missing, lively: run.lively?.told, hints: [...run.hints, ...eyes.hints], testError, ran: run.ran, all: run.costOf.map((c) => c.name), entered: run.entered };
+    return { shots: shots.length, tiny: await Promise.all(shots.map(async (s) => ({ name: s.name, covered: !!s.covered, look: await tiny(s.image) }))), usual: run._usual, summary: run.summary({ all, quiet, added, ready }), unknown: [...new Set(vm.unknown.map(([t]) => t))], errors: run.errors, failed: run.failed, missing: run.missing, lively: run.lively?.told, hints: [...run.hints, ...eyes.hints], testError, ran: run.ran, all: run.costOf.map((c) => c.name), entered: run.entered };
 };
 </script>
 </body>

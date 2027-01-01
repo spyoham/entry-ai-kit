@@ -30,7 +30,8 @@ const shown = (id) => id.replace(/_(track|plate)$/, '');
 
 // (vm.displayList goes from the back to the front)
 export class Eyes {
-    constructor(renderer, vm) { this.renderer = renderer; this.vm = vm; this.texts = new Map(); this.things = new Map(); this.across = new Map(); this.under = new Map(); this.over = new Map(); this.wide = new Map(); this.cut = new Map(); this.half = new Map(); this.pairs = new Map(); this.close = new Map(); this.began = new Set(); this.lids = new Map(); this.small = new Map(); this.band = new Map(); this.high = new Map(); this.flat = []; this.flatOf = new Map(); }
+    /** own: the ids of what the maker has drawn (pic.svg, pic.paint …) */
+    constructor(renderer, vm, own = []) { this.renderer = renderer; this.vm = vm; this.own = new Set(own); this.ruled = new Map(); this.texts = new Map(); this.things = new Map(); this.across = new Map(); this.under = new Map(); this.over = new Map(); this.wide = new Map(); this.cut = new Map(); this.half = new Map(); this.pairs = new Map(); this.close = new Map(); this.began = new Set(); this.lids = new Map(); this.small = new Map(); this.band = new Map(); this.high = new Map(); this.flat = []; this.flatOf = new Map(); }
 
     /** the stage as it is, the part r of it: pixels from the lower left */
     _read(r) {
@@ -80,6 +81,71 @@ export class Eyes {
             if (share > 0.06 && share < 0.85) { const k = this.across.get(key) ?? { text: e.target.id, thing: o.target.id, name, times: 0 }; k.times++; this.across.set(key, k); }
         }
         e.visible = true;
+    }
+
+    /**
+     * Letters across a line that is drawn in the picture behind them: the border of a panel, of a table. (Of things that are
+     * objects of their own _behind tells.) a: the place r as it is, b: without the text, all: the whole stage.
+     * Not told: what goes over the whole stage (a horizon, a floor), what comes again and again (lined paper, squares), a shine.
+     */
+    _ruled(e, r, name, a, b, all) {
+        const off = (p, i, q, j) => Math.abs(p[i] - q[j]) + Math.abs(p[i + 1] - q[j + 1]) + Math.abs(p[i + 2] - q[j + 2]), EDGE = 60;
+        // the lines of the text: { low, high, left, right } in pixels of r
+        const lines = [];
+        for (let y = 0; y < r.h; y++) {
+            let left = -1, right = -1;
+            for (let x = 0; x < r.w; x++) { const i = (y * r.w + x) * 4; if (off(a, i, b, i) > 40) { if (left < 0) left = x; right = x; } }
+            if (left < 0) continue;
+            const k = lines.at(-1);
+            if (k && y - k.high <= 3) Object.assign(k, { high: y, left: Math.min(k.left, left), right: Math.max(k.right, right) }); else lines.push({ low: y, high: y, left, right });
+        }
+        // an edge at (x, y) of the stage, between it and two pixels further up (or to the right)
+        const edge = (p, w, x, y, up) => off(p, (y * w + x) * 4, p, ((up ? y + 2 : y) * w + (up ? x : x + 2)) * 4) >= EDGE;
+        for (const l of lines) for (const up of [true, false]) {
+            const tall = l.high - l.low, long = l.right - l.left;
+            if (tall < 10 || long < 24) continue;
+            const [from, to, across0, across1] = up ? [l.low + tall * 0.15, l.high - tall * 0.15 - 2, l.left, l.right] : [l.left + 4, l.right - 6, l.low, l.high];
+            const found = [];       // (one border may lie right beside another that is meant so)
+            for (let k = Math.ceil(from), was = -9; k <= to; k++) {
+                let n = 0;
+                for (let j = across0; j <= across1; j++) if (edge(b, r.w, up ? j : k, up ? k : j, up)) n++;
+                if (n < 0.95 * (across1 - across0 + 1)) continue;
+                if (k - was > 1) found.push(k);
+                was = k;
+            }
+            for (const at of found) {
+                // how far it goes (on the whole stage, over gaps of 3)
+                const K = at + (up ? r.y : r.x), size = up ? W : H, there = (j) => [0, -1, 1].some((d) => K + d >= 0 && K + d + 2 < (up ? H : W) && edge(all, W, up ? j : K + d, up ? K + d : j, up));
+                const reach = (j, step) => { let end = j; for (let gap = 0; j >= 0 && j < size && gap < 6; j += step) { if (there(j)) { end = j; gap = 0; } else gap++; } return end; };
+                const o0 = up ? r.x : r.y, first = reach(across0 + o0 - 1, -1), last = reach(across1 + o0 + 1, 1), length = last - first;
+                if (length < (up ? long + 8 : 3 * tall) || length > 0.97 * size) continue;
+                // the colours of both sides and of the line itself (its place: the strongest within 5 units)
+                const mean = (k, p = b) => { const s = [0, 0, 0]; for (let j = across0; j <= across1; j++) for (let c = 0; c < 3; c++) s[c] += p[((up ? k : j) * r.w + (up ? j : k)) * 4 + c]; return s.map((v) => v / (across1 - across0 + 1)); };
+                const most = (up ? r.h : r.w) - 1, near = mean(Math.max(0, at - 1)), on = mean(Math.min(most, at + 3)), far = mean(Math.min(most, at + 12)), apart = (p, q) => p.reduce((s, v, c) => s + Math.abs(v - q[c]), 0);
+                const thin = apart(near, on) >= EDGE && apart(on, far) >= EDGE;
+                if (!thin) {
+                    if (!up) continue;
+                    // (a shine or a shade over the same colour)
+                    const [dark, light] = [near, on].sort((p, q) => p[0] + p[1] + p[2] - q[0] - q[1] - q[2]), even = (v, most2) => Math.max(...v) - Math.min(...v) < 0.12 && v[0] + v[1] + v[2] < 3 * most2;
+                    if (even(dark.map((v, c) => (light[c] - v) / Math.max(1, 255 - v)), 0.7) || even(dark.map((v, c) => (light[c] - v) / Math.max(1, light[c])), 0.5)) continue;
+                }
+                // the same again and again: beside the letters, where the line goes on
+                const beside = last - (across1 + o0) > (across0 + o0) - first ? Math.min(last - 1, across1 + o0 + 6) : Math.max(first + 1, across0 + o0 - 6), marks = [];
+                for (let k = Math.max(0, K - 260); k < Math.min((up ? H : W) - 3, K + 260); k++) if (edge(all, W, up ? beside : k, up ? k : beside, up) && !(marks.length && k - marks.at(-1)[1] <= 8)) marks.push([k, k]); else if (marks.length && edge(all, W, up ? beside : k, up ? k : beside, up)) marks.at(-1)[1] = k;
+                const mid = marks.map(([p, q]) => (p + q) / 2), own = mid.findIndex((m, i) => K >= marks[i][0] - 3 && K <= marks[i][1] + 3);
+                if (own >= 0 && mid.some((m, i) => i !== own && mid.some((n) => Math.abs((n - m) - (m - mid[own])) < 3 && Math.abs(m - mid[own]) > 8))) continue;
+                // whose picture: the foremost without which the line is gone, and that goes on behind it
+                e.visible = false;
+                const beyond = (o) => { const half = (up ? o.height * o.scaleY : o.width * o.scaleX) / 2, at2 = K / 2 - (up ? 135 : 240); return Math.abs(half) - Math.abs(at2 - (up ? o.y : o.x)) > 6; };
+                const whose = this.vm.displayList.slice(0, this.vm.displayList.indexOf(e)).reverse().filter((o) => o.kind === 'entity' && o.visible && o.picture && o.type !== 'textBox' && o.alpha > 0.5).slice(0, 12).find((o) => { const c = this._without(o, r); return apart(mean(Math.max(0, at - 1), c), mean(Math.min(most, at + 3), c)) < EDGE / 2; });
+                e.visible = true;
+                if (!whose || !this.own.has(whose.target.id) || !beyond(whose)) continue;
+                // which way out is shorter
+                const low = up ? l.low : l.left, high = up ? l.high : l.right, out = high - at > at - low;
+                this.ruled.set(e.target.id, { name, of: whose.target.id, up, at: Math.round(K / 2 - (up ? 135 : 240)), by: Math.ceil((out ? at - low : high - at) / 2) + 4, way: up ? (out ? '위' : '아래') : out ? '오른' : '왼' });
+                return;
+            }
+        }
     }
 
     /** a plate (pic.panel) with something standing over its edge: a plate is for texts */
@@ -240,6 +306,7 @@ export class Eyes {
                 if (middle > known.best) { known.best = middle; known.at = name; }
                 if (share < 0.8 && middle > 1.6 && !known.part) known.part = name;
                 this._behind(e, r, name, mine);
+                if (this.own.size && ![this.ruled, this.band, this.high, this.wide].some((m) => m.has(id)) && ![...this.across.values()].some((k) => k.text === id)) this._ruled(e, r, name, a, b, all);
             } else if (e.picture && !this.things.get(id) && w * h > 24) {
                 if (Math.abs(e.x) > 240 || Math.abs(e.y) > 135 || e.alpha < 0.05) continue;
                 const s = Math.hypot(w, h) / 2 + 2, r = this._rect(e.x - s, e.x + s, e.y - s, e.y + s);
@@ -276,13 +343,14 @@ export class Eyes {
         const lost = [...this.things].filter(([, seen]) => !seen).map(([id]) => id);
         if (lost.length) out.push(`오브젝트 ${lost.slice(0, 8).join(', ')}: 보이게 해 두었는데 어느 그림에도 보이지 않음 (objects 에서 배경보다 뒤에 있거나 배경과 같은 색)`);
         if (this.cut.size) out.push(`단추나 글의 판이 무대 밖으로 잘림: ${[...this.cut].slice(0, 6).map(([id, k]) => `${id} ${k.how}, 그림 "${k.name}"`).join(' · ')}`);
-        if (this.pairs.size) out.push(`서로 겹침: ${[...this.pairs.values()].slice(0, 5).map((p) => `${p.ids.join(' 와 ')} (가로 ${p.w}, 세로 ${p.h}, 그림 "${p.name}")`).join(' · ')} — 자리를 떼거나 폭을 줄입니다. 나란한 단추와 밀대는 row([…], { y: -112 }) 가 고르게 놓고, hud 는 맨 위 y 102 까지 씁니다`);
+        if (this.pairs.size) out.push(`서로 겹침: ${[...this.pairs.values()].slice(0, 5).map((p) => `${p.ids.join(' 와 ')} (가로 ${p.w}, 세로 ${p.h}, 그림 "${p.name}")`).join(' · ')} — 자리를 떼거나 폭을 줄입니다 (나란한 것은 row([…], { y: -112 }), hud 는 y 102 까지 씀)`);
         if (this.close.size) out.push(`누를 것끼리 처음부터 겹쳐 있음: ${[...this.close.values()].slice(0, 5).map((p) => `${p.ids.join(' 와 ')} (가로 ${p.w}, 세로 ${p.h}, 그림 "${p.name}")`).join(' · ')} — 하나하나 보이고 잡히게 떼어 놓습니다`);
         for (const [id, k] of this.wide) out.push(`글상자 ${id}: 글이 그 판 ${k.plate} 보다 넓음 (글 ${k.w}, 판 ${k.p}, 그림 "${k.name}"): 판을 ${k.w + 24} 로 넓히거나 글을 줄입니다`);
         for (const [id, k] of [...this.band].slice(0, 3)) out.push(`글상자 ${id}: 글이 판 ${k.plate} 의 제목 띠에 걸침 (그림 "${k.name}"): 글을 ${Math.ceil(k.by + 5)} 만큼 아래로 옮기거나 여러 줄 상자의 height 를 그 두 배만큼 줄입니다`);
         for (const [id, k] of [...this.high].slice(0, 3)) out.push(`글상자 ${id}: 글이 그 판 ${k.plate} 보다 높음 (글 ${Math.round(k.h)}, 판의 안쪽 ${Math.round(k.p)}, 그림 "${k.name}"): 판의 height 를 ${Math.ceil((k.all + k.h - k.p + 8) / 2) * 2} 로 키우거나 fontSize 를 줄입니다`);
         for (const [id, k] of [...this.half].filter(([, q]) => q.off && q.off === q.seen).slice(0, 3)) out.push(`글상자 ${k.text}: 높이 ${k.h} 인 판 ${id} 의 ${k.side}쪽에만 글이 있고 나머지는 빔 (그림 "${k.name}"): ${k.line ? '줄을 더 쓰거나(\\n) 상자의 height 를 글에 맞게 줄입니다 (여러 줄 상자의 글은 맨 위에서 시작함)' : `글을 판 가운데로(지금 글 y ${k.at}, 판 y ${k.y}) 옮기거나 판을 줄이거나 무엇을 더 놓습니다`}`);
         for (const a of [...this.across.values()].slice(0, 3)) out.push(`글상자 ${a.text}: 글 뒤에 ${a.thing} 이(가) 걸쳐 있어 읽기 어려움 (그림 "${a.name}"): 자리를 떼거나, 글의 판(pic.panel)을 objects 에서 ${a.thing} 보다 앞에 둡니다`);
+        for (const [id, k] of [...this.ruled].slice(0, 3)) out.push(`글상자 ${id}: 글자가 ${k.of} 그림에 그려진 선(${k.up ? 'y' : 'x'} ${k.at})에 걸침 (그림 "${k.name}"): 글을 ${k.way}쪽으로 ${k.by} 옮기거나 줄입니다`);
         for (const [id, k] of [...this.over].slice(0, 3)) out.push(`글의 판 ${id}: ${[...k.by].join(', ')} 이(가) 가장자리를 가리고 서 있음 (그림 "${k.name}"): 판과 글의 자리를 옮기거나 objects 에서 판을 더 앞에 둡니다`);
         for (const u of this.under.values()) out.push(u.of === null ? `글상자 ${u.id}: ask 를 하는 동안 아래쪽 입력 칸(y -72 … -112)에 가려짐 (그림 "${u.name}")` : `글상자 ${u.id}: ${u.of} 의 말풍선에 가려짐 (그림 "${u.name}")${u.ask ? ': 말풍선은 묻는 오브젝트 위에서 무대 가운데 쪽(가운데에 있으면 왼쪽)에 뜹니다. 묻는 글을 짧게 하거나 다른 오브젝트가 묻게 합니다' : ''}`);
         if (this.small.size) out.push(`누를 것이 너무 작아 누르기 어려움: ${[...this.small].slice(0, 6).map(([id, k]) => `${id} (${Math.round(k.w)}×${Math.round(k.h)}, 그림 "${k.name}")`).join(' · ')} — 20 이상으로 그립니다`);

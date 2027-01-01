@@ -2,7 +2,7 @@
 // engine with the methods of tools/run.mjs (Run), and measures the speed.
 // Part of the Entry AI kit. Made by spyoham.
 import { keyCode } from './builtins.mjs';
-import { STEPS, moment, BEGINS } from './steps.js';
+import { STEPS, moment, BEGINS, judge, untrue } from './steps.js';
 import { Samples } from './samples.mjs';
 import { EXP } from './runner/expdata.js';
 import { whole } from './lines.mjs';
@@ -96,6 +96,8 @@ function pointer(type, x, y) {
     const at = { bubbles: true, cancelable: true, view: window, clientX: r.left + ((x + 240) / 480) * r.width, clientY: r.top + ((135 - y) / 270) * r.height, button: 0, buttons: type === 'up' ? 0 : 1, which: 1, pointerId: 1, pointerType: 'mouse', isPrimary: true };
     c.dispatchEvent(new PointerEvent('pointer' + type, at));
     c.dispatchEvent(new MouseEvent('mouse' + type, at));
+    // (an event holds whole pixels of the page only, and the stage is small here: Entry's mouse would be up to 1.4 beside the place)
+    if (E.stage.mouseCoordinate) E.stage.mouseCoordinate = { x: Math.max(-240, Math.min(240, x)).toFixed(1), y: Math.max(-135, Math.min(135, y)).toFixed(1) };
 }
 function press(type, code) {
     // Entry goes by the name of the key ('ArrowLeft'), with 'Digit', 'Numpad' and the side of Shift taken off
@@ -129,9 +131,9 @@ function repeatable(run) {
             if (at < log.length) return known();
             if (k === 'restart') { log.push(SELF); run.seed = a[0]; throw AGAIN; }
             depth++;
-            run.direct = k === 'frames' || k === 'seconds';
+            run.direct = k === 'frames' || k === 'seconds' || k === 'until';
             try { const r = v.apply(run, a); keep(r); if (waits.length) throw SETTLE; return r === run ? t : r; } catch (e) {
-                if (e === AGAIN && k !== 'frames' && k !== 'seconds') { log.push(SELF); run.rest = null; }       // (a click or a key that did it is over)
+                if (e === AGAIN && !run.direct) { log.push(SELF); run.rest = null; }       // (a click or a key that did it is over)
                 throw e;
             } finally { depth--; }
         };
@@ -157,7 +159,7 @@ const ACTS = {
 };
 
 class RealRun {
-    constructor() { this.takes = []; this.sceneAt = []; this.spent = []; this.drawn = []; this.frame = 0; this.failed = []; this.shots = []; this.logs = []; this.answers = []; this.at = { x: 0, y: 0 }; this.plays = []; this.solved = 0; this.let = new Map(); this.rest = null; this.asked = false; }
+    constructor() { this.takes = []; this.sceneAt = []; this.spent = []; this.drawn = []; this.slow = 1; this.frame = 0; this.failed = []; this.shots = []; this.logs = []; this.answers = []; this.at = { x: 0, y: 0 }; this.plays = []; this.solved = 0; this.let = new Map(); this.rest = null; this.asked = false; }
     get running() { return E.engine.isState('run'); }
     get errors() { return errors; }
     /** does something to the work and keeps it in mind. takes: one for every start of the work: { seed, from: its first frame, log: [[frame, what, …]] } */
@@ -190,7 +192,10 @@ class RealRun {
             this.sceneAt[this.frame] = E.scene.selectedScene?.name;
             if (waits.length && this.direct) { this.rest = n - i - 1; throw SETTLE; }
             if (this.asked) { this.asked = false; this.itself = true; this.rest = n - i - 1; throw AGAIN; }
-            if (this.frame % 12 === 0 && !this.repeats) { const d = K.real.now(); E.stage.updateForce(); this.drawn[this.frame] = K.real.now() - d; }
+            if (!this.repeats) {
+                if (this.frame % 12 === 0) { const d = K.real.now(); E.stage.updateForce(); this.drawn[this.frame] = (K.real.now() - d) / this.slow; this.slow = slowness(); }
+                this.spent[this.frame] /= this.slow;
+            }
         }
         return this;
     }
@@ -278,7 +283,9 @@ class RealRun {
         const want = Math.min(3, Number(this.get('END_STARS')) || 0);
         return gold.filter(Boolean).length < want ? ` (별 ${want}개가 뜨는 중)` : '';
     }
-    expect(cond, message) { if (!cond) this.failed.push(message ?? '기대와 다름'); return this; }
+    get _fps() { return E.FPS || 60; }
+    expect(cond, message) { const { ok, now } = judge(this, cond); return ok ? this : this._wrong(untrue(cond, message, now)); }
+    _wrong(what) { this.failed.push(what); return this; }
     log(...a) { this.logs.push(a.join(' ')); return this; }
     server(o) { return this._act('server', o); }
 }
@@ -346,8 +353,35 @@ export async function test(address, { seed, plays = [], names = {} }) {
 }
 
 /**
+ * The pace of this computer: how long a small piece of arithmetic takes here and now, in ms. Some processors have slow cores,
+ * and a browser without a window is put on them now and then; other programs take their share too. What is measured
+ * then says nothing about the work. full: the best that was seen (known: in earlier runs)
+ */
+let full = Infinity;
+function pace() {
+    const t = K.real.now();
+    let x = 1;
+    for (let i = 0; i < 1.5e5; i++) x = (x * 1103515245 + 12345) % 2147483648;
+    const ms = K.real.now() - t + (x < 0 ? 1 : 0);
+    full = Math.min(full, ms);
+    return ms;
+}
+/** how many times slower than at its best the computer is now: 1 when it is itself (a single slow one may be chance) */
+function slowness() {
+    let p = pace();
+    for (let k = 0; k < 2 && p > full * 1.3; k++) p = Math.min(p, pace());
+    return p > full * 1.3 ? p / full : 1;
+}
+export function fullPace(known) {
+    for (let k = 0; k < 12; k++) pace();        // (the first ones are not compiled yet)
+    if (known) full = Math.min(full, known);
+    return full;
+}
+/**
  * The heaviest place of the test once more, with everything the test did, now as fast as the clock on the wall goes: how many
- * frames a second does a player see there? -> { fps, want, scene, tick, draw, errors }, or null
+ * frames a second does a player see there? Only frames count in which the computer was at its full speed; when it gets slow
+ * the work stands still for a moment. -> { fps, want, scene, seconds, tick, draw, worst (the heaviest second), errors, slow }, or
+ * null. slow: 1, or how many times slower the computer was all the time (then it is all frames that count)
  */
 export async function replay(seconds) {
     const run = last, h = run?.heaviest(), want = E.FPS || 60;
@@ -357,47 +391,60 @@ export async function replay(seconds) {
     const end = run.takes[k + 1]?.from ?? run.frame, n = Math.min(Math.round(seconds * want), end - take.from - 1);
     const from = Math.max(take.from, Math.min(end - n, Math.round((h.from + h.to - n) / 2)));
     errors.length = 0;
-    const random = ownRandom(take.seed), again = new RealRun(), tick = [], drawn = [];
+    const random = ownRandom(take.seed), again = new RealRun(), frames = [], every = E.tickTime ?? 16;      // frames: { at, tick, draw, good, last (before a stop) }
     again.nameOf = run.nameOf;
     again.repeats = true;
     again.frame = take.from;
-    let i = 0, took = 0;
+    let i = 0, stops = 0, good = true;
+    const slow = [];
     const acts = () => { while (i < take.log.length && take.log[i][0] <= again.frame) { const [, what, a] = take.log[i++]; again._act(what, ...a); } };
     const settle = async () => { if (!waits.length) return; for (const go of waits.splice(0)) go(); for (let j = 0; j < 3; j++) await wait(0); };
+    /** every ten frames: were these ten good, and can it go on? */
+    const look = async () => {
+        let f = slowness();
+        slow.push(f);
+        if (f > 1) for (const x of frames.slice(-10)) x.good = false;
+        for (; f > 1 && stops < 12; f = slowness()) { stops++; if (frames.length) frames.at(-1).last = true; await wait(400); }
+        good = f === 1;
+    };
     K.hold();
     try {
         K.move((take.from * 1000) / want);
         pointer('move', 0, 0);                  // (where it is when a test begins)
         again.begin(take.seed);
         while (again.frame < from && again.running) { acts(); again.frames(1); await settle(); if (again.frame % 200 === 0) await wait(0); }
-        const t0 = K.real.now();
         await new Promise((ok, no) => {
-            let busy = false;
+            let busy = false, looked = -1;
             const id = K.real.setInterval.call(window, async () => {
                 if (busy) return;
                 busy = true;
                 try {
+                    if (frames.length % 10 === 0 && looked !== frames.length) { looked = frames.length; await look(); }
                     const a = K.real.now();
                     acts();
                     again.frames(1);
                     const b = K.real.now();
                     E.stage.updateForce();
-                    tick.push(b - a);
-                    drawn.push(K.real.now() - b);
+                    frames.push({ at: a, tick: b - a, draw: K.real.now() - b, good });
                     await settle();
-                    if (tick.length >= n || !again.running) { K.real.clearInterval.call(window, id); ok(); }
+                    if (frames.length >= n || !again.running) { K.real.clearInterval.call(window, id); frames.at(-1).last = true; await look(); ok(); }
                 } catch (e) { K.real.clearInterval.call(window, id); if (e === AGAIN) ok(); else no(e); }
                 busy = false;
-            }, E.tickTime ?? 16);
+            }, every);
         });
-        took = (K.real.now() - t0) / 1000;
     } finally { random.end(); K.release(); }
     const scene = run.sceneAt[h.to];
     if (!E.engine.isState('stop')) await E.engine.toggleStop();
     E.pressedKeys.length = 0;
     E.stage.render();
-    const mean = (l) => l.reduce((a, b) => a + b, 0) / (l.length || 1);
-    return tick.length < 20 ? null : { fps: Math.min(want, tick.length / took), want, scene, seconds: took, tick: mean(tick), draw: mean(drawn), errors: [...errors] };
+    if (frames.length < 20) return null;
+    frames.forEach((f, j) => { f.ms = f.tick + f.draw; f.long = f.last || !frames[j + 1] ? Math.max(every, f.ms) : frames[j + 1].at - f.at; });
+    const clean = frames.filter((f) => f.good), enough = clean.length >= Math.max(20, frames.length / 4), l = enough ? clean : frames, sum = (f) => l.reduce((a, x) => a + f(x), 0);
+    const second = Math.min(want, l.length);
+    let worst = 0, some = 0;
+    l.forEach((f, j) => { some += f.ms; if (j >= second) some -= l[j - second].ms; if (j >= second - 1) worst = Math.max(worst, some / second); });
+    slow.sort((a, b) => a - b);
+    return { fps: Math.min(want, (l.length * 1000) / sum((f) => f.long)), want, scene, seconds: n / want, tick: sum((f) => f.tick) / l.length, draw: sum((f) => f.draw) / l.length, worst, errors: [...errors], slow: enough ? 1 : Math.max(1.3, slow[slow.length >> 1]), full, stops, clean: clean.length, of: frames.length };
 }
 
 export async function speed(seconds, keys) {

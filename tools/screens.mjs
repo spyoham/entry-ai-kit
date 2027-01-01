@@ -62,6 +62,8 @@ on('clone', '${id}', function (n) {
 
 /* ----------------------------------------------------------------- the title --- */
 
+/** may it be seen from the other side? Not a picture with letters or digits on it, nor a file, which may have some */
+const turns = (pictures) => !pictures.some((p) => p.file || p.buf || p.words || /<text\b/.test(p.svg ?? ''));
 /** a line that is too long for these letters: two lines, at the pause nearest the middle */
 function broken(text, letters, room = 430) {
     if (text.includes('\n') || wide(text, letters) <= room) return text;
@@ -74,6 +76,7 @@ function broken(text, letters, room = 430) {
 /**
  * The title scene, whole: large letters that jump in and float, a start button (its id: go; space and enter too), help on a plate, moving heroes, the record, a background, something in the air.
  * title('별 줍는 새', { help: '← → 날기', heroes: [bird, [cat1, cat2]] }) in objects.
+ * Those on the right are turned to look to the left (not pictures with letters or digits, nor files).
  * to: the scene that begins ('게임'; left out: the next one) · help: up to 3 lines (\n) · start: text of the button (null: none) · heroes: up to 4, each a picture or a list of pictures that move
  * best: a variable of main.js, seen when it is over 0 ('best'), with unit ('점') and bestText ('최고 기록') · buttons: more of them, below the start button ([button('hard', { text: '어려움' })]: what they do is up to main.js)
  * music: 'cute' (a song of bgm) · back: another background (a picture) · air: another ambient, null: none · scene: its scene (left out: the first) · size: of the letters
@@ -140,7 +143,7 @@ on('scene', 'go', function () {
         many.forEach((h, i) => {
             const side = i % 2 ? 1 : -1, second = i > 1, p = h[0], s = large(p, many.length > 2 ? 72 : 100), w = p.svg && p.fit === null ? p.w * s : 60;
             const x = Math.min(236 - w / 2, second ? edge + 16 + w / 2 : Math.max(160, edge + 14 + w / 2) + (many.length > 2 ? 26 : 0));
-            front.push(hero(h, i, r1(side * x), r1(y + (many.length > 2 ? (second ? -22 : 14) : 0)), s, side > 0));
+            front.push(hero(h, i, r1(side * x), r1(y + (many.length > 2 ? (second ? -22 : 14) : 0)), s, side > 0 && turns(h)));
         });
     }
     if (helpLines) front.push(textBox('title_help', { name: '설명', text: say, y: r1(-126 + helpHigh / 2 + (small * 1.2 * (helpLines - 1)) / 2), fontSize: Math.floor(small * 2) / 2, bold: true, plate: true, scene }));

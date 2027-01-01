@@ -2,6 +2,7 @@ let level = 1, count = 0;
 function grow(n) { let s = 0; for (let i = 1; i <= n; i++) { s += i * i - mod(i, 3); } return s; }
 on('msg:둘째로', 'lid', function () { scene('둘째'); });
 on('key:n', 'lid', function () { broadcast('둘째로'); });
+on('key:m', 'back2', function () { scene('셋째'); });
 on('scene', 'letter', function () { cloneSelf(); });
 on('scene', 'wider', function () { write('판보다 훨씬 넓은 글입니다'); });
 on('clone', 'letter', function () { goto(20, 95); show(); });

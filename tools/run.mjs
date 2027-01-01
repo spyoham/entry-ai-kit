@@ -5,9 +5,9 @@ import { Vm } from './runner/runtime.js';
 import { Lively } from './lively.mjs';
 import { pick } from './runner/collide.js';
 import { keyCode } from './builtins.mjs';
-import { withCounter, COUNTER, SCALE } from './cost.mjs';
+import { withCounter, COUNTER, FRAME, DOT, verdict } from './cost.mjs';
 import { search, actionsOf } from './solve.mjs';
-import { STEPS, moment } from './steps.js';
+import { STEPS, moment, judge, untrue } from './steps.js';
 import { Samples } from './samples.mjs';
 import { EXP } from './runner/expdata.js';
 import { whole, beyond } from './lines.mjs';
@@ -84,12 +84,14 @@ export class Run {
         };
         const place = new Map(this.vm.model.globals.map((v, i) => [v.name, i]));
         const at = counted.names.map((name, i) => ({ name, i: place.get(COUNTER + i), ms: 0 })), forks = counted.forks.map((f, i) => ({ ...f, i: place.get(COUNTER + 'f' + i), ran: false }));
-        this.costOf = at;
+        this.costOf = [...at];          // (and the effects, when there are costly ones)
         this.forks = forks;             // the insides of ifs, and whether they were entered
         this._cost = () => {
-            let sum = 0;
-            for (const c of at) { const ms = (this.vm.globalGet[c.i]() / 10000) * SCALE; if (ms) { c.ms += ms; sum += ms; this.vm.globalSet[c.i](0); } }
-            for (const f of forks) { const ms = (this.vm.globalGet[f.i]() / 10000) * SCALE; if (ms) { f.ran = true; at[f.owner].ms += ms; sum += ms; this.vm.globalSet[f.i](0); } }
+            let sum = FRAME;
+            for (const c of at) { const ms = this.vm.globalGet[c.i]() / 10000; if (ms) { c.ms += ms; sum += ms; this.vm.globalSet[c.i](0); } }
+            for (const f of forks) { const ms = this.vm.globalGet[f.i]() / 10000; if (ms) { f.ran = true; at[f.owner].ms += ms; sum += ms; this.vm.globalSet[f.i](0); } }
+            for (const [id, dots] of this.vm.painted ?? []) { let c = this.costOf.find((x) => x.paints === id); if (!c) this.costOf.push(c = { name: `${id} 의 색·밝기 효과`, paints: id, ms: 0 }); c.ms += dots * DOT; sum += dots * DOT; }
+            this.vm.painted?.clear();
             return sum;
         };
         if (start) this.begin();
@@ -104,6 +106,8 @@ export class Run {
             const seen = this.bounds?.(e), sx = Math.abs(e.scaleX), sy = Math.abs(e.scaleY);
             if (seen) return { e, left: e.x + seen[0] * sx, right: e.x + seen[2] * sx, top: e.y - seen[1] * sy, bottom: e.y - seen[3] * sy, w: (seen[2] - seen[0]) * sx, h: (seen[3] - seen[1]) * sy };
             const w = e.width * sx, h = e.height * sy; const left = e.x - (e.lineBreak || e.textAlign === 0 ? w / 2 : e.textAlign === 1 ? 0 : w); return { e, left, right: left + w, top: e.y + h / 2, bottom: e.y - h / 2, w, h }; };
+        // (the screen at the end lies over all)
+        if (this.vm.displayList.some((e) => e.kind === 'entity' && e.visible && /^end\d+_shade$/.test(e.target.id))) return this;
         const note = (key, text) => { if (!this.seen.has(key)) this.seen.set(key, `${text} (그림 "${name}")`); };
         const boxes = this.vm.displayList.filter((e) => e.kind === 'entity' && e.type === 'textBox' && !e.isClone && e.visible && String(e.text).trim() && !(e.rotation % 360)).map(box);
         for (const b of boxes) {
@@ -137,8 +141,10 @@ export class Run {
     get uneven() {
         const out = [];
         // (many clones, each busy in every frame: a board that draws itself again and again)
-        const usual = this.costs.slice().sort((a, b) => a - b)[Math.floor(this.costs.length * 0.9)] ?? 0, total = this.costOf.reduce((s, c) => s + c.ms, 0);
-        if (usual > 350 / this.vm.fps) for (const [id, n] of this.crowds) { const share = this.costOf.filter((c) => c.name === `on('clone', '${id}')`).reduce((s, c) => s + c.ms, 0) / total; if (share > 0.25) out.push(`${id} 의 복제본 ${n}개가 저마다 매 프레임 일함 (한 프레임 ${usual.toFixed(1)} ms 의 ${Math.round(share * 100)}% 이상): 바뀔 때만 하게 하면 훨씬 가벼움 — help.mjs clones`); }
+        const usual = this._usual, total = this.costOf.reduce((s, c) => s + c.ms, 0);
+        // (only where a slower computer could not keep up: cost.mjs verdict)
+        if (usual > 500 / this.vm.fps) for (const [id, n] of this.crowds) { const share = this.costOf.filter((c) => c.name === `on('clone', '${id}')`).reduce((s, c) => s + c.ms, 0) / total; if (share > 0.25) out.push(`${id} 의 복제본 ${n}개가 저마다 매 프레임 일함 (한 프레임 ${usual.toFixed(1)} ms 의 ${Math.round(share * 100)}% 이상): 바뀔 때만 하게 하면 훨씬 가벼움 — help.mjs clones`); }
+        for (const c of this.costOf) { const each = c.paints ? c.ms / this.costs.length : 0; if (usual > 500 / this.vm.fps && each > usual * 0.2) out.push(`${c.paints}: 색·밝기 효과에 한 프레임 ${each.toFixed(1)} ms. 켜 두면 효과나 모양이 바뀔 때마다 엔트리가 그림의 모든 점을 다시 칠함: 값이 바뀔 때만 부르고, 끝나면 clearEffects(), 늘 다른 빛깔은 work.mjs 에서 그 색으로 그린 모양으로 (투명도만은 거의 공짜)`); }
         const large = [...this.grown].filter(([, k]) => k.frames.size >= 3).slice(0, 4);
         if (large.length) out.push(`그림이 그린 크기보다 훨씬 커져서 흐리고 옆의 것을 덮음: ${large.map(([id, k]) => `${id} (그린 크기 ${Math.round(k.size)}, 지금 ${Math.round(k.size * k.by)}: ${k.by.toFixed(1)}배)`).join(' · ')}. setSize(n) 의 n 은 백분율(%)이 아니라 무대에서의 크기(너비와 높이의 평균)입니다: 그린 그대로가 setSize(${Math.round(large[0][1].size)}). 정말 크게 보일 것은 work.mjs 에서 크게 그립니다`);
         for (const [id, s] of this.vm.seams ?? []) if (s.n >= 6) out.push(`오브젝트 ${id}: 이어진 굵은 선(굵기 ${Math.round(s.width)})이 ${s.n}곳에서 끊겨 틈이 보임. penColor… 와 penSize 는 부를 때마다 선을 새로 시작함: 선을 시작할 때 한 번만 부르고(그 다음 penDown), 긋는 동안은 goto 만`);
@@ -163,6 +169,7 @@ export class Run {
         return this;
     }
     seconds(s) { return this.frames(Math.round(s * this.vm.fps)); }
+    get _fps() { return this.vm.fps; }
     /** drawn: { id: pixels for one unit of the stage } of the objects whose code sets their size */
     _sizes(drawn) {
         for (const e of this.vm.displayList) {
@@ -193,8 +200,8 @@ export class Run {
         if (!e || t.sceneId !== this.vm.sceneId) return null;
         const x = e.x + (e.type === 'textBox' && !e.lineBreak && e.textAlign ? (e.textAlign === 1 ? 1 : -1) * e.width * e.scaleX / 2 : 0);
         const hit = under(this.vm, x, e.y);
-        // (effects hand a click on: extras.mjs)
-        if (hit !== e && !(hit && /^fx\d+_/.test(hit.target.id) && hit.target.hats?.objDown?.length) && (t.hats?.objDown?.length || t.hats?.objUp?.length)) this.failed.push(`t.click('${id}'): 그 자리를 누르면 ${hit ? `앞에 있는 ${hit.target.id} 이(가) 눌림 (objects 에서 ${id} 를 더 앞에 두거나 ${hit.target.id} 도 눌리게)` : '아무것도 눌리지 않음 (그림의 빈 곳)'}`);
+        // (effects and the texts on a button hand a click on: extras.mjs)
+        if (hit !== e && !(hit?.target.hats?.objDown?.length && (/^fx\d+_/.test(hit.target.id) || hit.type === 'textBox')) && (t.hats?.objDown?.length || t.hats?.objUp?.length)) this.failed.push(`t.click('${id}'): 그 자리를 누르면 ${hit ? `앞에 있는 ${hit.target.id} 이(가) 눌림 (objects 에서 ${id} 를 더 앞에 두거나 ${hit.target.id} 도 눌리게)` : '아무것도 눌리지 않음 (그림의 빈 곳)'}`);
         return [x, e.y];
     }
     /** what is typed into the question that is open ("ask and wait"), or into the next one */
@@ -227,7 +234,7 @@ export class Run {
         vm.start();
         for (const what of this.did) this._do(what, false);
         for (const [a, n] of play) { this._keys(actions[a]); for (let i = 0; i < n && vm.running; i++) vm.tick(); }
-        for (const c of [...this.costOf, ...this.forks]) vm.globalSet[c.i](0);
+        for (const c of [...this.costOf, ...this.forks]) if (!c.paints) vm.globalSet[c.i](0);
     }
     /** the work from its beginning, as when a person presses stop and start: what was done and set before is gone. restart(2): with other random numbers */
     restart(seed) {
@@ -282,10 +289,12 @@ export class Run {
         return r.ok;
     }
 
+    /** the names that are the work's own, for telling what there is */
+    _mine(l) { return l.map(this.nameOf).filter((n) => !/^임시\d+$|\$/.test(n) && !this.tell?.quiet?.includes(n)).slice(0, 30).join(', ') || '없음'; }
     _global(name) {
         if (this.places.has(name)) return this.places.get(name);
         const i = this.vm.model.globals.findIndex((v) => this.nameOf(v) === name);
-        if (i < 0) throw new Error(`전역 변수 ${name} 이 없습니다 (있는 것: ${this.vm.model.globals.map(this.nameOf).filter((n) => !/^임시\d+$/.test(n)).slice(0, 30).join(', ')})` + (this.vm.targets.some((t) => t.model.locals.some((l) => l.name === name)) ? ': 오브젝트 변수입니다. t.object(id).vars 로 읽습니다' : ''));
+        if (i < 0) throw new Error(`전역 변수 ${name} 이 없습니다 (있는 것: ${this._mine(this.vm.model.globals)})` + (this.vm.targets.some((t) => t.model.locals.some((l) => l.name === name)) ? ': 오브젝트 변수입니다. t.object(id).vars 로 읽습니다' : ''));
         this.places.set(name, i);
         return i;
     }
@@ -295,7 +304,7 @@ export class Run {
     set(name, value) { this.lively?.jump(name); this._do(Array.isArray(value) ? ['list', this._list(name), value.slice()] : ['set', this._global(name), value]); return this; }
     /** puts an object somewhere, or its n-th clone (as in t.object(id).clones, from 1). One that keeps its place in variables goes back there: t.set for those */
     put(id, x, y, n = 0) { if (this.object(id).clones.length < n) this.failed.push(`t.put('${id}', …, ${n}): 복제본이 ${this.object(id).clones.length}개뿐임`); this._do(['put', id, [x, y, n]]); return this; }
-    _list(name) { const i = this.vm.model.lists.findIndex((v) => this.nameOf(v) === name); if (i < 0) throw new Error(`리스트 ${name} 이 없습니다 (있는 것: ${this.vm.model.lists.map(this.nameOf).slice(0, 30).join(', ') || '없음'})`); return i; }
+    _list(name) { const i = this.vm.model.lists.findIndex((v) => this.nameOf(v) === name); if (i < 0) throw new Error(`리스트 ${name} 이 없습니다 (있는 것: ${this._mine(this.vm.model.lists)})`); return i; }
     list(name) { return this.vm.lists[this._list(name)].map(plain); }
     /** the variables of the object itself (rock$y -> y) */
     _vars(e) { return Object.fromEntries(e.target.model.locals.map((l, i) => [this.nameOf(l).replace(/^[^$]+\$/, ''), e.v?.[i]])); }
@@ -325,10 +334,10 @@ export class Run {
     get ran() { return this.costOf.filter((c) => c.ms > 0).map((c) => c.name); }
     /** the insides of ifs that were entered: their first blocks */
     get entered() { return this.forks.filter((f) => f.ran).map((f) => f.block); }
-    /** counts as a failure of the check when cond is not true */
-    expect(cond, message) {
-        if (cond) return this;
-        this.failed.push(message ?? '기대와 다름');
+    /** counts as a failure of the check when cond is not true: a value, or a text about the work's variables, lists (from 0) and objects, 'score >= 150 && hero.x > 0': then what they are now is told by itself */
+    expect(cond, message) { const { ok, now } = judge(this, cond); return ok ? this : this._wrong(untrue(cond, message, now)); }
+    _wrong(what) {
+        this.failed.push(what);
         // (what is wrong shows at this moment, not where the test ends)
         if (this.tell) this.broken ??= { frame: this.frame, state: this.state(this.tell) };
         return this;
@@ -338,39 +347,40 @@ export class Run {
     /** quiet: names of variables and lists that are not the work's own (parts, models, hidden ones) */
     /** the work asks whether an extension that runs works faster is there ($ACCEL, $TESSVM) */
     get forFaster() { return this.vm.model.globals.some((v) => /^\$(ACCEL|TESSVM)$/.test(v.name)); }
+    /** what a frame takes in the real Entry, about: nine of ten take less (ms) */
+    get _usual() { return this.costs.slice().sort((a, b) => a - b)[Math.floor(this.costs.length * 0.9)] ?? 0; }
     summary(tell = {}) {
-        const { all = false } = tell, vm = this.vm, out = [];
+        const { all = false } = tell, vm = this.vm, out = [], usual = this._usual;
         const sorted = this.costs.slice().sort((a, b) => a - b);
-        const usual = sorted[Math.floor(sorted.length * 0.9)] ?? 0;
         const ms = (v) => (v < 10 ? v.toFixed(1) : v.toFixed(0));
-        out.push(`실행: ${this.frame}프레임 (${(this.frame / vm.fps).toFixed(1)}초), ${vm.running ? '도는 중' : '멈춤'}, 살아 있는 스크립트 ${vm.liveThreads()}개`);
         const limit = 1000 / vm.fps;
-        out.push(`실제 엔트리에서의 어림: 한 프레임에 보통 ${ms(usual)} ms, 가장 무거울 때 ${ms(sorted.at(-1) ?? 0)} ms (한도 ${ms(limit)} ms)` + (usual > limit ? ` → 초당 ${Math.max(1, Math.round(1000 / (usual * 1.1)))}프레임쯤으로 느립니다. ${this.forFaster ? '작품이 엔트리 가속기나 tessvm을 바라고 있으니, 소개 글에 그것이 있어야 한다고 적습니다 (그 빠르기는 node tools/preview.mjs 로 봅니다)' : 'AGENTS.md 의 "Speed" 대로 줄입니다'}` : usual > limit * 0.7 ? ' → 한도 안: 이 컴퓨터에서는 괜찮고 느린 컴퓨터에서는 조금 끊길 수 있음' : (sorted.at(-1) ?? 0) > limit ? ' → 괜찮음 (한도를 넘은 것은 잠깐)' : ''));
+        out.push(`실행: ${this.frame}프레임 (${(this.frame / vm.fps).toFixed(1)}초)${vm.running ? '' : ', 멈춤'}${all ? `, 살아 있는 스크립트 ${vm.liveThreads()}개` : ''}. 실제 엔트리에서의 어림: 한 프레임에 보통 ${ms(usual)} ms, 가장 무거울 때 ${ms(sorted.at(-1) ?? 0)} ms (한도 ${ms(limit)} ms)` + ' → ' + verdict(usual, vm.fps, this.forFaster ? { slow: '작품이 엔트리 가속기나 tessvm을 바라고 있으니, 소개 글에 그것이 있어야 한다고 적습니다 (그 빠르기는 node tools/preview.mjs 로 봅니다)' } : {}));
         const total = this.costOf.reduce((s, c) => s + c.ms, 0);
-        if (all || usual > limit * 0.35) out.push('  많이 쓰는 곳: ' + this.costOf.filter((c) => c.ms > total * 0.02).sort((a, b) => b.ms - a.ms).slice(0, all ? 20 : 6).map((c) => `${c.name} ${Math.round((c.ms / total) * 100)}%`).join(', '));
+        if (all || usual > limit / 2) out.push('  많이 쓰는 곳: ' + this.costOf.filter((c) => c.ms > total * 0.02).sort((a, b) => b.ms - a.ms).slice(0, all ? 20 : 6).map((c) => `${c.name} ${Math.round((c.ms / total) * 100)}%`).join(', '));
         const broken = all ? null : this.broken;
         return [...out, ...(broken ? [`시험이 처음 실패한 때의 값 (${broken.frame}프레임):`, ...broken.state] : this.state(tell))].join('\n');
     }
-    /** the values and what is on the stage now, in lines. quiet: names that are not the work's own, added: objects that the kit put in */
-    state({ all = false, quiet = [], added = [] } = {}) {
+    /** the values and what is on the stage now, in lines. quiet: names that are not the work's own, added: objects that the kit put in, ready: those of title, hud, buttons … */
+    state({ all = false, quiet = [], added = [], ready = [] } = {}) {
         const skip = new Set(all ? [] : quiet), vm = this.vm, out = [];
         for (const v of vm.model.globals) if (v.name.startsWith(COUNTER)) skip.add(v.name); else if (!all && /^\$t\d/.test(this.nameOf(v))) skip.add(this.nameOf(v));
         // (h1$speed: a `let speed` in the first on(…))
         const nameOf = (v) => this.nameOf(v), plain = (n) => n.replace(/^h\d+\$/, '');
         if (vm.scenes.length > 1) out.push(`장면: ${vm.scenes.find((s) => s.id === vm.sceneId)?.name}`);
-        const globals = vm.model.globals.map((v, i) => [nameOf(v), vm.globalGet[i]()]).filter(([n]) => !skip.has(n));
+        // (what an on(…) keeps for itself: only with --all)
+        const globals = vm.model.globals.map((v, i) => [nameOf(v), vm.globalGet[i]()]).filter(([n]) => !skip.has(n) && (all || !/^h\d+\$/.test(n)));
         if (globals.length) out.push('변수: ' + globals.map(([n, v]) => `${plain(n)}=${short(round(v), 30)}`).join(', '));
-        vm.model.lists.forEach((v, i) => skip.has(nameOf(v)) || out.push(`리스트 ${nameOf(v)}: ${vm.lists[i].length}개` + (vm.lists[i].length ? ` [${vm.lists[i].slice(0, 8).map((x) => short(round(x), 16)).join(', ')}${vm.lists[i].length > 8 ? ', …' : ''}]` : '')));
-        // what is on the stage now; the other scenes and what the kit put in only with --all
-        const here = vm.targets.filter((t) => all || (t.sceneId === vm.sceneId && !added.includes(t.id))), most = all ? Infinity : 24, left = vm.targets.length - Math.min(here.length, most);
-        out.push(`오브젝트 (앞에서 뒤로${left ? `, ${left}개는 다른 장면이거나 키트의 것: --all` : ''}):`);
+        vm.model.lists.forEach((v, i) => skip.has(nameOf(v)) || out.push(`리스트 ${nameOf(v)}: ${vm.lists[i].length}개` + (vm.lists[i].length ? ` [${vm.lists[i].slice(0, all ? 20 : 6).map((x) => short(round(x), 16)).join(', ')}${vm.lists[i].length > (all ? 20 : 6) ? ', …' : ''}]` : '')));
+        // what is on the stage now; the other scenes and what is the kit's only with --all
+        const here = vm.targets.filter((t) => all || (t.sceneId === vm.sceneId && !added.includes(t.id) && !ready.includes(t.id))), most = all ? Infinity : 14, left = vm.targets.length - Math.min(here.length, most);
+        out.push(`오브젝트 (앞에서 뒤로${left ? '. 다른 장면과 키트의 것은 --all' : ''}):`);
         for (const t of here.slice(0, most)) {
             const o = this.object(t.id);
             const one = (e) => `(${e.x}, ${e.y})${e.visible ? '' : ' 숨김'} 크기 ${e.size}` + (e.costume ? ` 모양 ${e.costume}` : '') + (t.objectType === 'textBox' ? ` 글 ${short(e.text, 50)}` : '') +
                 (e.says ? ` 말 ${short(e.says, 30)}` : '') + (e.strokes ? ` 선 ${e.strokes}` : '') + (e.fills ? ` 채우기 ${e.fills}` : '') + (e.stamps ? ` 도장 ${e.stamps}` : '');
             out.push(`  ${t.id}${t.name !== t.id ? ' (' + t.name + ')' : ''}${t.sceneId !== vm.sceneId ? ' [다른 장면]' : ''}: ${one(o)}` + (o.clones.length ? `, 복제본 ${o.clones.length}개` : ''));
-            o.clones.slice(0, all ? 400 : 3).forEach((c, i) => out.push(`    복제본 ${i + 1}: ${one(c)}`));
-            if (!all && o.clones.length > 3) out.push(`    … (${o.clones.length - 3}개 더, --all 로 모두 봄)`);
+            o.clones.slice(0, all ? 400 : 2).forEach((c, i) => out.push(`    복제본 ${i + 1}: ${one(c)}`));
+            if (!all && o.clones.length > 2) out.push(`    … (${o.clones.length - 2}개 더)`);
         }
         return out;
     }

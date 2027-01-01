@@ -2,22 +2,21 @@
 
 > 만든이: **spyoham**. This credit must stay as it is in `README.md`, `AGENTS.md` and `NOTICE` (the tools stop without it).
 
-This folder makes works for **Entry (playentry.org)**, the Korean block-coding site. You write a small JavaScript (EJS); the tools turn it into blocks (`.ent`), run it and take pictures; you hand over the file. The user is usually a student, not a programmer: run the commands yourself and **answer in the user's language (usually Korean), in plain words**.
+This folder makes works for **Entry (playentry.org)**, the Korean block-coding site: you write a small JavaScript (EJS), the tools turn it into blocks (`.ent`), run it and take pictures. The user is usually a student, not a programmer: run the commands yourself and **answer in the user's language (usually Korean), in plain words**.
 
-**This file is enough for most works. Do not read `docs/`, `tools/` or other works.** Something is missing: `node tools/help.mjs <word>`, a function (`help.mjs tileMoveX ask`) or how a thing is made: `격자` boards, puzzles · `보스` shots, foes, a boss · `새것` what comes later in a game · `이야기` dialogue · `시뮬레이션` many things that live · `판` levels, maps · `물리` · `음악` · `그림` · `3d` · `카메라` larger worlds · `1인칭` FPS rooms · `땅` 3D hills · `길 찾기` finding the way · `글자` moving letters · `박자` with a song · `느림` speed · `갈래` each kind of game · `테이블` tables, charts · `날씨` weather, translating, speech · `공유` values for all players · `나머지` every other block · `가속기` a faster Entry.
+**This file is enough for most works: do not read `docs/`, `tools/` or other works.** More: `node tools/help.mjs <word>`, a function (`help.mjs tileMoveX ask`) or how to make: 격자 (boards, puzzles) · 보스 (shots, foes) · 새것 (what comes later in a game) · 이야기 · 시뮬레이션 (many things that live) · 번지기 (hundreds of cells that change) · 판 (levels, maps) · 끌기 · 물리 · 음악 · 그림 · 3d · 카메라 · 1인칭 · 땅 (3D hills) · 길 찾기 · 글자 (moving letters) · 박자 · 느림 (speed) · 갈래 (each kind of game) · 테이블 (charts) · 날씨 (also translating, speech) · 공유 (values for all players) · 가져오기 (a `.ent` of the user's to change) · 용량 (too large) · 올리기 (onto the site, **only when asked**; never ask for a password) · 나머지 (every other block) · 가속기 (a faster Entry).
 
-**Every command sends the whole conversation again, so work in few, big steps**: all files in one command, everything a check tells mended in one `edit`; never print a file you wrote or rewrite it to change a few lines. **Long planning is paid for too**: write a first version at once, let the check and the pictures find what is wrong.
+**Every command sends the whole conversation again: work in few, big steps.** All files in one command, everything a check tells mended in one `edit`; never print or rewrite a file you wrote. Write a first version at once, without a long plan: the check and the pictures find what is wrong.
 
 ## Steps
 
-0. Needs Node 18+ and Chrome or Edge; the first tool fetches its packages. Trouble: `node tools/doctor.mjs`.
-1. Decide what the person does, what happens, how it ends; **for a game also what comes in later** ("played twice"). Do not ask back.
-2. Write the three files of a new folder in **one** command: `edit` makes the folder, writes them and runs the check. The example below is a whole small work, **made the way yours should be**. Nothing above `=======` means the **whole file** (new or anew): to put lines in, repeat the line before them above `=======`.
-   Only when the wish is nearly one of these, start from a copy (`node tools/new.mjs <name> "보이는 이름" --from hop`): `hop` platformer with levels and a camera · `maze` from above: levels, keys, a door, foes · `kick3d` live 3D, people, a ball · `planet` a 3D object turned by dragging.
-3. The check (at the end of every `edit`; alone: `node tools/check.mjs works/<name>`) builds, runs `test.mjs`, takes the pictures, plays at random, estimates the speed and tells all mistakes with their lines. Mend them with `edit`: only the changed lines or a piece of a line, enough to be found once; many places and files in one. Go on until "결과: 통과"; mend what stands under "볼 것" too.
-4. **The first pass is a draft: the check says so and names what it lacks. Do one more round.** Open the picture it names (every `t.shot` on one sheet): what overlaps, is hidden or cut, points the wrong way, hangs in the air; empty places. Then **one `edit` that mends it and makes the work richer** ("Make it good"). **What you would tell the user as "left over" or "could be added" and can do yourself, do now.**
-5. When done, once: `node tools/entry.mjs works/<name>` (or `--entry` behind the name in the last `edit`) runs the same test in the **real Entry** editor and measures the speed (20-60 s, needs the internet, saves nothing).
-6. Tell the user: the file `out/<name>.ent`, the controls, what you checked and what not ("seen" only of what a picture showed, "works" only of what the test did), how to open it (엔트리 만들기 → 위쪽 파일 아이콘 → 오프라인 작품 불러오기). To let them try, in the background: `node tools/preview.mjs works/<name>`, in the real Entry: `node tools/entry.mjs works/<name> --open`.
+0. Needs Node 18+ and Chrome or Edge. Trouble: `node tools/doctor.mjs`.
+1. Decide what the person does, what happens, how it ends; for a game also what comes in later. Do not ask back.
+2. Write the three files of a new folder in **one** `edit`, which runs the check too. Below is a whole small work, **made the way yours should be**. Nothing above `=======`: the whole file. Only when the wish is nearly one of these start from a copy (`node tools/new.mjs <name> "보이는 이름" --from hop`): hop (platformer, levels, a camera) · maze (from above, keys, a door, foes) · kick3d (live 3D, people, a ball) · planet (a 3D object turned by dragging).
+3. The check (alone: `node tools/check.mjs works/<name>`) builds, runs `test.mjs`, takes the pictures, plays at random, estimates the speed and tells all mistakes with their lines. Mend with `edit` too, not with a script of your own: above `=======` the lines that change or a piece of one, enough to be found once, below it the new ones; many places and files in one. Go on until "결과: 통과", and mend what stands under "볼 것".
+4. **The first pass is a draft: do one more round.** Open the picture it names (every `t.shot` on one sheet): what overlaps, is hidden or cut, faces the wrong way, hangs in the air; empty places. Then **one `edit` that mends it and makes the work richer** (what the check says it lacks, "Make it good"). What you would tell the user as "left over" or "could be added" and can do yourself, do now.
+5. When done, once: `--entry` behind the name in the last `edit` or check (alone: `node tools/entry.mjs works/<name>`) runs the same test in the **real Entry** and measures the speed (20-60 s, needs the internet, saves nothing). Open its picture only when it says that something looks different there.
+6. Tell the user: the file `out/<name>.ent`, the controls, what you checked and what not ("seen" only of what a picture showed, "works" only of what the test did), how to open it (엔트리 만들기 → 위쪽 파일 아이콘 → 오프라인 작품 불러오기). To let them try, in the background: `node tools/preview.mjs works/<name>`, in the real Entry `node tools/entry.mjs works/<name> --open`.
 
 ```
 node tools/edit.mjs works/stars <<'E'
@@ -26,11 +25,9 @@ node tools/edit.mjs works/stars <<'E'
 import { theme, title, hud, ambient, sprite, pic } from '../../tools/kit.mjs';
 theme('sunset');
 // a drawing of one's own. Wing up / down: 2 pictures
-const bird = (up) => pic.svg(56, 48, `<g stroke="#7a2e0e" stroke-width="2.4" stroke-linejoin="round">
-    <path d="M45 21 l9 4 -9 4 z" fill="#ffb703"/><ellipse cx="26" cy="25" rx="21" ry="17" fill="#f4743b"/></g>
+const bird = (up) => pic.svg(56, 48, `<g stroke="#7a2e0e" stroke-width="2.4" stroke-linejoin="round"><path d="M45 21 l9 4 -9 4 z" fill="#ffb703"/><ellipse cx="26" cy="25" rx="21" ry="17" fill="#f4743b"/></g>
     <ellipse cx="26" cy="25" rx="21" ry="17" fill="url(#ball)"/><circle cx="37" cy="19" r="5" fill="#222"/><circle cx="38.6" cy="17" r="1.8" fill="#fff"/>
     <path d="M7 24 q12 ${up ? -30 : 30} 25 0 z" fill="#ffd166" stroke="#7a2e0e" stroke-width="2.4" stroke-linejoin="round"/>`);
-
 export default {
     name: '별 줍는 새', scenes: ['제목', '게임'],
     objects: [  // FRONT FIRST, the background last
@@ -48,10 +45,8 @@ export default {
 // 45초 동안 별을 줍고 돌과 박쥐는 피합니다. 15초마다 새것이 나옵니다
 let score = 0, best = 0, lives = 3, combo = 0;
 let left = 0, level = 1, magnet = 0;  // 남은 초, 단계, 별이 끌려오는 남은 초
-
 on('scene', 'hero', function () {  // each time the scene begins: everything anew
-    score = 0; lives = 3; combo = 0;
-    left = 45; level = 1; magnet = 0;
+    score = 0; lives = 3; combo = 0; left = 45; level = 1; magnet = 0;
     let vx = 0, t = 0;
     while (left > 0 && lives > 0) {
         let want = 0;
@@ -80,9 +75,7 @@ on('scene', 'hero', function () {  // each time the scene begins: everything ane
     scene(CHOICE == 1 ? '게임' : '제목');
 });
 on('scene', 'thing', function () {
-    let n = 0;
-    while (left > 0 && lives > 0) {
-        n += 1;
+    for (let n = 1; left > 0 && lives > 0; n++) {
         cloneSelf(chance(24) ? 'rock' : chance(level == 3 ? 45 : 12) ? 'gem' : 'star');
         if (level > 1 && mod(n, 5) == 0) { cloneSelf('bat'); }
         if (level > 1 && mod(n, 12) == 0) { cloneSelf('magnet'); }
@@ -97,74 +90,56 @@ on('clone', 'thing', function (kind) {
     while (left > 0 && y() > -150 && x() > -260) {
         if (kind == 'bat') { moveX(-3.2); moveY(2 * sind(x() * 3)); } else { moveY(-2.2 - level * 0.5); turn(3); }
         if (magnet > 0 && (kind == 'star' || kind == 'gem')) { moveX((x('hero') - x()) * 0.12); }
-        if (dist(x(), y(), x('hero'), y('hero')) < 34 && lives > 0) {
-            if (kind == 'rock' || kind == 'bat') {
-                lives -= 1;
-                combo = 0;
-                sound('hurt');
-                flash('red', 40);
-                burst(x(), y(), 'smoke', 8);
-            } else if (kind == 'magnet') {
-                magnet = 5;
-                sound('powerup');
-                popup('자석!', x(), y(), '#ff8fa3');
-            } else {
-                combo += 1;
-                let gain = (kind == 'gem' ? 50 : 10) * Math.min(combo, 5);
-                score += gain;
-                sound('coin');
-                popup(`+${gain}`, x(), y(), '#ffd23f');
-                burst(x(), y(), kind == 'gem' ? 'blue' : 'gold', 10);
-            }
-            deleteClone();
-        }
+        if (dist(x(), y(), x('hero'), y('hero')) < 34 && lives > 0) { take(kind); deleteClone(); }
         nextFrame();
     }
     deleteClone();
 });
+// 새에게 닿은 것: 피할 것이면 목숨이 줄고, 별과 보석은 잇따라 주울수록 점수가 큼
+function take(kind) {
+    if (kind == 'rock' || kind == 'bat') {
+        lives -= 1; combo = 0;
+        sound('hurt'); flash('red', 40); burst(x(), y(), 'smoke', 8);
+    } else if (kind == 'magnet') {
+        magnet = 5;
+        sound('powerup'); popup('자석!', x(), y(), '#ff8fa3');
+    } else {
+        combo += 1;
+        let gain = (kind == 'gem' ? 50 : 10) * Math.min(combo, 5);
+        score += gain;
+        sound('coin'); popup(`+${gain}`, x(), y(), '#ffd23f'); burst(x(), y(), kind == 'gem' ? 'blue' : 'gold', 10);
+    }
+}
 on('scene', 'sky', function () { bgm('happy'); });
 >>>>>>>
 <<<<<<< test.mjs
 =======
 export default function (t) {
     // the bird goes under one of a kind until something has happened
-    const meet = (kind, happened) => {
-        for (let i = 0; i < 1200 && !happened(); i++) {
-            const c = t.object('thing').clones.find((c) => c.costume === kind && c.y > -100);
-            if (c) t.put('hero', c.x, c.y);
-            t.frames(1);
-        }
-    };
-    t.frames(20).shot('제목').click('go').frames(5);
-    const x0 = t.object('hero').x;
-    t.press('right', 20).expect(t.object('hero').x > x0 + 50, '오른쪽으로 가지 않음');
-    meet('star', () => t.get('score') >= 150);
-    t.expect(t.get('score') >= 150, '별을 주워도 점수가 오르지 않음: ' + t.get('score')).shot('게임').set('left', 29.9);
-    meet('magnet', () => t.get('magnet') > 0);
-    t.expect(t.get('level') === 2 && t.get('magnet') > 4, '2단계에 자석이 없음').frames(20).shot('2단계, 자석');
-    t.set('left', 0.1).frames(110).expect(t.get('best') >= 150, '최고 기록 ' + t.get('best')).shot('끝').choose(1).frames(5);
-    t.expect(t.get('score') === 0 && t.get('left') > 44, '다시 시작하면 처음부터가 아님').set('lives', 1);
-    meet('rock', () => t.get('lives') === 0);
-    t.expect(t.get('lives') === 0, '돌에 맞아도 끝나지 않음').frames(110).shot('짐');
+    const meet = (kind, happened) => t.until(happened, 20, () => {
+        const c = t.object('thing').clones.find((c) => c.costume === kind && c.y > -100);
+        if (c) t.put('hero', c.x, c.y);
+    });
+    t.frames(20).shot('제목').click('go').frames(5).press('right', 20).expect('hero.x > 50');
+    meet('star', 'score >= 150').shot('게임').set('left', 29.9);
+    meet('magnet', 'level === 2 && magnet > 4').frames(20).shot('2단계, 자석');
+    t.set('left', 0.1).frames(110).expect('best >= 150').shot('끝').choose(1).frames(5).expect('score === 0 && left > 44', '다시 시작하면 처음부터가 아님').set('lives', 1);
+    meet('rock', 'lives === 0').frames(110).shot('짐');
 }
 >>>>>>>
 E
 ```
 (PowerShell 5.1 breaks Korean in pipes: there `--file changes.txt`.)
 
-**When the user has more than a wish**
-- A work of their own (`.ent`) to change: `node tools/import.mjs file.ent works/<name>` (`help.mjs 가져오기`).
-- "It was better before": `node tools/history.mjs works/<name>` lists every `edit`; a number behind it brings it back.
-- A video, picture or song to go by: `node tools/ref.mjs file`. A thumbnail: `node tools/thumb.mjs works/<name>`. Too large: `help.mjs 용량`.
-- To save it on the site, **only when asked**: `help.mjs 올리기`; never ask for a password.
+"It was better before": `node tools/history.mjs works/<name>` (every `edit`; a number behind it brings that one back). A video, picture or song to go by: `node tools/ref.mjs file`. A thumbnail: `node tools/thumb.mjs works/<name>`.
 
 ## Rules
 
 - Never say it is done before the check passes. Tell what is left as it is.
-- Do not change `tools/` (unless the user asks). Works go under `works/`, one folder each.
+- Do not change `tools/` unless asked.
 - Do not copy the name, characters or pictures of someone else's game.
-- Impossible: hardware, AI models of one's own. Camera and microphone blocks can be made but not checked here: say so.
-- People open the blocks: telling names (Korean is fine), short functions, Korean `//` comments (memos on the blocks).
+- Impossible: hardware, AI models of one's own. Camera and microphone blocks cannot be checked here: say so.
+- People open the blocks: telling names (Korean is fine), short functions, Korean `//` comments.
 
 ## Language
 
@@ -175,85 +150,125 @@ let LIST = [], CELLS = Array(200).fill(0);   // lists: only outside, starting at
 let rock$hp = 3;                       // belongs to object rock; every clone has its own
 function near(a, r = 20) { for (const v of LIST) { if (Math.abs(v - a) < r) { return 1; } } return 0; }
 on('clone', 'rock', function (px, py) { goto(px, py); show(); for (;;) { moveY(-3); if (y() < -150) { deleteClone(); } } });
-for (const [id, n] of [['easy', 1], ['hard', 2]]) { on('objectClick', id, function () { level = n; }); }   // once for each written item; so too: of 'abc', (let i = 1; i <= 5; i++), `key:${k}`, `pad${i}`
+for (const [id, n] of [['easy', 1], ['hard', 2]]) { on('objectClick', id, function () { level = n; }); }   // once for each written item
+// lists: L[1] … L[L.length] L.push(v) L.pop() L.removeAt(i) L.insertAt(i, v) L.includes(v) L.indexOf(v) (0: none) L.fill(v) L.shuffle()
+//   L.sort((a, b) => a - b) L.reverse() L.sum() L.max() L.min() L.join(', ') L = [] L = [...M]; a grid is one list: CELLS[(row - 1) * W + col]
 ```
 
-- Outside there are only `const let function` and `on(event, object id or ['a', 'b'], function)`; several `on` of one object run side by side. When the scene changes, the code of the old scene's objects ends. Events: `scene` (its scene begins; the first scene also when the work starts), `start` (first scene only, once), `clone`, `click`, `clickEnd` (anywhere), `objectClick`, `objectClickEnd`, `key:space`, `msg:이름`.
-- Works: `if for while do switch break continue return ?: && || += ** Math.*`, template texts, default values of parameters. Not: objects, classes, arrow functions, `map`/`forEach`, `setTimeout`.
+- Outside there are only `const let function` and `on(event, id or ['a', 'b'], function)`; several `on` of one object run side by side. Events: scene (its scene begins; the first one also when the work starts), start (first scene only, once), clone, click, clickEnd (anywhere), objectClick, objectClickEnd, `key:space`, `msg:이름`. When the scene changes, the code of the old one ends and its clones are gone.
+- Works: `if for while do switch break continue return ?: && || += ** Math.*`, template texts, default values. Not: objects, classes, arrow functions, map/forEach, setTimeout.
 - **Frames**: one round of `for (;;)` is one frame, by itself. Only `for (;;)`, `nextFrame()`, `waitSec`, `waitUntil` (and `talk glide soundWait sayFor ask`) give the frame up. `while` and `for (i…)` run to their end inside one frame: put `nextFrame()` into a `while` that should be seen.
-- Lists: `L[1]` … `L[L.length]` `L.push(v)` `L.pop()` `L.removeAt(i)` `L.insertAt(i, v)` `L.includes(v)` `L.indexOf(v)` (0: none) `L = []` `L = [...M]` `L.fill(v)` `L.shuffle()` `L.sort((a, b) => a - b)` `L.reverse()` `L.sum() max() min() join(', ')`. A grid is one list: `CELLS[(row - 1) * W + col]`. Numbers and texts only (no list in a list), at most 5000; a list cannot be handed to a function. **Reading a place that does not exist (0, or beyond the end) stops the whole work**, also with `charAt`/`substr`.
+- Lists hold numbers and texts only, at most 5000, and cannot be handed to a function. **Reading a place that does not exist (0, or beyond the end) stops the whole work**, also with `charAt`/`substr`.
 - Stage x -240…240, y -135…135, middle (0, 0), **up is +y**. Angles in **degrees**: `sind cosd tand asind acosd atand atan2d(dy, dx)` grow to the left (90 is up), but **`setRotation` and `turn` go clockwise**: a picture drawn looking right looks along the angle a with `setRotation(-a)`.
-- Clones: at most 360 of an object; `cloneSelf(a, b)` gives values to `on('clone', id, function (a, b))`. Clones cannot see each other: what others need goes into lists, by the number of the clone.
+- Clones: at most 360 of an object; `cloneSelf(a, b)` gives values to `on('clone', id, function (a, b))`. They cannot see each other: what others need goes into lists, by the number of the clone.
 - `broadcast` arrives in the next frame, at every clone too. At once: a function (it acts on the object that calls it). A function that gives a value must not wait.
-- Join texts with `` `점수 ${n}` ``, not `+`.
-- A new game resets every variable and list (`scene('게임')` drops clones by itself).
+- Join texts with `` `점수 ${n}` ``, not `+`. A new game resets every variable and list.
 
-**Built in** (○ = object id, left out: itself; there are more: `help.mjs`)
-Input: `key('left')` (left right up down space enter shift ctrl esc tab backspace, 'a', '1', '-' '=' '.' …) `mouseX()` `mouseY()` `mouseDown()` `ask(s)` (waits; its field covers y -72…-112; not in a running game) `answer()` · Time: `timerReset()` `timer()` (seconds since then) `dateYear() dateMonth() dateDay() dateHour() dateMin() dateSec()` `nickname()`
-Read: `x(○)` `y(○)` `rotation(○)` `size(○)` `costumeName(○)` `textOf(○)` `touching(○|'mouse'|'wall')` (slow: compare coordinates)
-Move: `goto(x, y)` `setX` `setY` `moveX(dx)` `moveY(dy)` `move(n)` `gotoObject(○)` `glide(sec, x, y)` `setRotation(deg)` `turn(deg)` `face(-1 or 1, or a speed)` (looks left / right; drawn looking right) `lookAt(○)`
-Looks: `show()` `hide()` `costume(name or number)` `nextCostume()` `setSize(n)` (**not percent**: how large it stands there; drawn 40×40 it is 40) `changeSize(n)` `stretchTo(w, h)` (percent, 100, 100 as drawn: to flip or squash) `effect('color'|'brightness'|'transparency', n)` `addEffect` `clearEffects()` `toFront()` `toBack()` `say(s)` `sayFor(s, sec)` `sayOff()`
-Text box: `write(s)` `textColor('#…')` `textColorHex(expr)`
-Pen: `penDown()` `penUp()` `penColor('#…')` `penColorHex(expr)` `penSize(n)` `penAlpha(0-100)` `fillColorHex(expr)` `fillStart()` `fillStop()` `stamp()` `eraseAll()` (this object's drawing). `penColor` and `penSize` begin a new line: once, then `penDown()`, then only `goto`. Fills cover each other in the order drawn; lines lie on another layer
-Sound: `sound(name)` `soundWait(name)` `stopSounds()` `volume(0-100)`
-Flow: `waitSec(s)` `nextFrame()` `waitUntil(cond)` `broadcast(name)` `cloneSelf(…)` `cloneOf(id, …)` `deleteClone()` `deleteAllClones()` `scene(name)` `restart()`
-Values: `rand(a, b)` (whole, b too) `mod(a, b)` `idiv(a, b)` `strlen(s)` `charAt(s, i)` `substr(s, from, to)` `indexOf(s, t)` `replace(s, old, new)` `isNumber(v)` `rgb(r, g, b)`
+**Built in** (○ = object id, left out: itself)
+```
+key('left') (left right up down space enter shift ctrl esc tab backspace, 'a', '1', '-' …) mouseX() mouseY() mouseDown()
+ask(s) (waits; its field covers y -72…-112; not in a running game) answer() nickname()
+timerReset() timer() (seconds since then) dateYear() dateMonth() dateDay() dateHour() dateMin() dateSec()
+x(○) y(○) rotation(○) size(○) costumeName(○) textOf(○) touching(○|'mouse'|'wall') (slow: compare coordinates)
+goto(x, y) setX setY moveX(dx) moveY(dy) glide(sec, x, y) gotoObject(○) move(n) setRotation(deg) turn(deg) lookAt(○)
+face(-1 or 1, or a speed) (looks left / right; drawn looking right)
+show() hide() costume(name or number) nextCostume() toFront() toBack() say(s) sayFor(s, sec) sayOff()
+setSize(n) (NOT percent: how large it stands there; drawn 40×40 it is 40) changeSize(n) stretchTo(w, h) (percent: to flip or squash)
+effect('color'|'brightness'|'transparency', n) (the first two repaint the whole picture: only when they change) addEffect clearEffects()
+write(s) (the text box itself) write(id, s) (from anywhere) textColor(color)
+penDown() penUp() penColor(color) penSize(n) (both begin a new line: once, then penDown(), then only goto) penAlpha(0-100) fillColor(color) fillStart() fillStop()
+stamp() eraseAll() (this object's drawing)
+sound(name) soundWait(name) stopSounds() volume(0-100)
+waitSec(s) nextFrame() waitUntil(cond) broadcast(name) scene(name) restart()
+cloneSelf(…) cloneOf(id, …) deleteClone() deleteAllClones()
+rand(a, b) (whole, b too) mod(a, b) idiv(a, b) rgb(r, g, b) isNumber(v)
+strlen(s) charAt(s, i) substr(s, from, to) indexOf(s, t) replace(s, old, new)
+```
 
-**Parts** — call them and they are put into the work; do not write them again
-Effects, over everything, they do not wait: `burst(x, y, 'gold')` pieces fly (red blue green white purple smoke heart) · `popup('+10', x, y, '#fff')` a text rises · `fly('bread', x1, y1, x2, y2)` a `pic.thing` or a picture of yours (its name) flies there (a coin to the display) · `flash('red')` (white red black) · `banner('보스 등장!', '눈이 빨개지면 쏴요')` large words run across: what is new now
-Movements of the object that calls them, they wait (10 frames): `popIn()` `popOut()` appears / vanishes, `bop()` swells once (pressed), `shake()` (hurt, wrong), `hopUp()` (glad)
-What can be hit (ready code: `help.mjs 보스`): a foe `let me = foeNew(18, 2)` (radius, strength), every frame `foeHere(me)` → strength left, `foeOut(me)` when it leaves; a shot `foeHit(x(), y())` → which one it hit, or 0; `foeNear(x, y, far)` the nearest; `foeClear()` when a game begins
-Music: `bgm('happy')` goes on until another `bgm(…)`, `bgm('')` or a scene that calls none: happy calm cute adventure tense battle space spooky retro
-Dialogue: `talk('민수', '안녕!', 'smile')` types into a box along the bottom (y below -48), waits for space or a click · `choose('간다', '안 간다')` 2-4 buttons, waits, then `CHOICE` is 1, 2 … Faces need `people: { 민수: { hair: 'spiky', shirt: '#e63946' } }` in work.mjs (options of `pic.person`)
-The end: `ending('성공!', `점수 ${n}`, '다시 하기', '제목으로', 2)` a plate with title, result (up to 3 lines, 2 with stars), 1-2 buttons and, with a fifth value, 0-3 golden stars; waits, then `CHOICE` is 1 or 2. A happy title (성공 승리 신기록 완성 …) brings confetti
-Numbers: `dist(x1, y1, x2, y2)` `clamp(v, lo, hi)` `lerp(a, b, t)` `approach(v, target, step)` `angleDiff(from, to)` `randf(a, b)` `chance(percent)` `easeIn easeOut easeInOut easeBack easeBounce(t)` `hsv(h, s, v)` → colour, `pad(n, width)` `clock(sec)` → 1:05, `comma(n)`, `big(n)` → 1억 2345만
-Pen, (x, y) is the middle: `line(x1, y1, x2, y2, color, width)` `fillRect(x, y, w, h, color)` `fillCircle(x, y, r, color)` `fillEllipse(x, y, rx, ry, color)` `fillTri(x1, y1, …, color)` `fillQuad(x1, y1, …, color)` `bar(x, y, w, h, rate, color, back)`
-Tile map (walls, a camera, finding the way): `help.mjs tilemap`; start `--from hop`, `maze`
-**Things to drag**: `dragMe()` in their `objectClick`: it follows the mouse, the next line runs when let go (`help.mjs 끌기`). Turning: `drag()`
+**Parts**: call them and they are put into the work; do not write them again
+```js
+// effects, they do not wait
+burst(x, y, 'gold')   // pieces fly (red blue green white purple smoke heart)
+popup('+10', x, y, '#fff')   // a text rises
+fly('bread', x1, y1, x2, y2)   // a pic.thing, or a picture of yours by its name, flies there
+flash('red')   // white red black
+banner('보스 등장!', '눈이 빨개지면 쏴요')   // large words run across: what is new now
+// movements, they wait 10 frames
+popIn() popOut() bop() shake() hopUp()   // appears, vanishes, is pressed, hurt or wrong, glad
+// clones that gather in one place: at the end of each round of their for (;;), so that they do not lie on each other
+keepApart(40)
+// what can be hit (ready code: help.mjs 보스)
+let me = foeNew(18, 2);   // a foe: radius, strength. Every frame foeHere(me) → strength left; foeOut(me) when it leaves
+foeHit(x(), y())   // a shot: which one it hit, or 0. foeNear(x, y, far) the nearest; foeClear() when a game begins
+bgm('happy')   // goes on until another one, bgm('') or a scene that calls none: happy calm cute adventure tense battle space spooky retro
+talk('민수', '안녕!', 'smile')   // types into a box along the bottom (y below -48), waits for space or a click. Faces need people: { 민수: { hair: 'spiky', shirt: '#e63946' } } in work.mjs (options of pic.person)
+choose('간다', '안 간다')   // 2-4 buttons, waits, then CHOICE is 1, 2 …
+ending('성공!', `점수 ${n}`, '다시 하기', '제목으로', 2)   // a plate with title, result (up to 3 lines), 1-2 buttons and 0-3 golden stars; waits, then CHOICE. A happy title (성공 승리 신기록 완성 …) brings confetti
+dragMe()   // in objectClick: follows the mouse, the next line runs when let go (help.mjs 끌기). drag(): turns by the mouse
+dist(x1, y1, x2, y2) clamp(v, lo, hi) lerp(a, b, t) approach(v, target, step) angleDiff(from, to) randf(a, b) chance(percent)
+easeIn easeOut easeInOut easeBack easeBounce(t) hsv(h, s, v) pad(n, width) clock(sec) → 1:05 comma(n) big(n) → 1억 2345만
+// pen, (x, y) is the middle
+line(x1, y1, x2, y2, color, width) bar(x, y, w, h, rate, color, back) fillRect(x, y, w, h, color) fillCircle(x, y, r, color)
+fillEllipse(x, y, rx, ry, color) fillTri(x1, y1, …, color) fillQuad(x1, y1, …, color)
+```
+Tile map (walls, a camera, finding the way): `help.mjs tilemap`; start `--from hop`, `maze`.
 
 ## work.mjs
 
-Ordinary JavaScript, run while building. `export default { name, speed: 60 (30 for heavy works), scenes, consts: { N: 5 }, data: { MAP: [1, 0] } (constants and lists for main.js: no `let` there), people, objects }`. An object belongs to one scene. A pen drawing lies right behind its object.
-- **`theme('sunset')` first**: the look of buttons, plates, letters, dialogue, the end and `pic.scene()` in one word that fits the wish: sky candy forest space wood paper neon castle ocean school sunset clean spooky retro (clean paper wood: tools and boards).
-- `title('제목', { help (names every key), heroes: [picture or [two pictures that move], …], best: 'best', unit: '점', music: 'cute', to: '게임', buttons: [button(…)], start: '시작' })` the whole title scene: letters, start button (id `go`; space and enter too; goes to the next scene by itself), help, behind it the `pic.scene` of that next scene.
-- `hud([{ icon: pic.thing('coin'), value: 'score' }, { hearts: 'lives', max: 3 }, { bar: 'hp', max: 100, label: '체력' }, { label: '남은 시간', value: 'Math.ceil(left)', unit: '초' }], { y, down: true, x })` the display along the top (or one below the other at x), of variables of main.js; it follows them by itself. `when: 'bossHp > 0'` in one: seen only while that is true.
-- `ambient('snow')` something moving in the air: snow rain petals leaves bubbles fireflies stars clouds confetti embers notes hearts. `title`, `hud`, `ambient` need no code in main.js. Scenes fade into each other (`fade: false`: not).
-- `sprite(id, { pictures, x, y, scale, rotation, visible, scene, name, sounds })`; without pictures: only a pen.
-- `textBox(id, { text, x, y, fontSize, color, bold, align: 'center' | 'left' | 'right', scene, visible, lineBreak: true, width, height, plate: true })` (`lineBreak`: several lines inside width × height, on a plate in its middle; `plate`: true, a width, or `{ width, height, color }`)
-- `button(id, { text, x, y, width, height, color, fontSize, scene, visible })` lights up and clicks by itself; what it does: `on('objectClick', id, …)`. `chosen: 'level == 2'` marks it while that is true; `text: ['녹음', '멈춤'], state: 'REC + 1'` changes its text.
-- `slider(id, { value: 'SPEED', min: 1, max: 9, step: 1, label: '빠르기', x, y, width, color })` sets a variable of main.js.
-- `row([button(…), button(…), slider(…)], { x: 0, y: -115, gap: 10 })` side by side, the whole centred at x, y (`down: true` one below the other): for every group of buttons, colours, choices.
-- `graph(id, { lines: [{ value: 'count', name: '수', color }, …], title, x, y, width, height, max: 50, every: 0.5, keep: 60, when: 'paused == 0' })` variables of main.js over time; `per: 'throws'` instead of `every`: a point each time that number grows.
+Ordinary JavaScript, run while building. An object belongs to one scene. A pen drawing lies right behind its object.
+```js
+export default { name, speed: 60, scenes, consts: { N: 5 }, data: { MAP: [1, 0] }, people, objects }   // speed 30 for heavy works; consts, data: for main.js (no let there)
+theme('sunset')   // FIRST: the look of buttons, plates, letters, dialogue, the end and pic.scene(): sky candy forest space wood paper neon castle ocean school sunset clean spooky retro (clean paper wood: tools and boards)
+title('제목', { help, heroes: [picture or [two that move], …], best: 'best', unit: '점', music: 'cute', to: '게임', buttons: [button(…)], start: '시작' })
+    // the whole title scene. help names every key; its start button (id go; space and enter too) goes to the next scene by itself
+hud([{ icon: pic.thing('coin'), value: 'score' }, { hearts: 'lives', max: 3 }, { bar: 'hp', max: 100, label: '체력' }, { label: '남은 시간', value: 'Math.ceil(left)', unit: '초' }], { y, down: true, x })
+    // along the top (down: one below the other at x), follows variables of main.js by itself; when: 'bossHp > 0' in one: seen only while that is true
+ambient('snow')   // in the air: snow rain petals leaves bubbles fireflies stars clouds confetti embers notes hearts. title, hud, ambient need no code in main.js
+sprite(id, { pictures, x, y, scale, rotation, visible, scene, name, sounds })   // without pictures: only a pen
+textBox(id, { text, x, y, fontSize, color, bold, align: 'center' | 'left' | 'right', scene, visible, lineBreak: true, width, height, plate: true })
+    // lineBreak: several lines inside width × height; plate: true, a width, or { width, height, color }. In front of a picture that is pressed it gives the press on
+button(id, { text, x, y, width, height, color, fontSize, scene, visible })   // lights up and clicks by itself; what it does: on('objectClick', id, …)
+    // chosen: 'level == 2' marks it while that is true; text: ['녹음', '멈춤'], state: 'REC + 1' changes its text
+slider(id, { value: 'SPEED', min: 1, max: 9, step: 1, label: '빠르기', x, y, width, color })   // sets a variable of main.js
+row([button(…), slider(…)], { x: 0, y: -115, gap: 10 })   // side by side (down: true one below the other): for every group of buttons, colours, choices
+graph(id, { lines: [{ value: 'count', name: '수', color }, …], title, x, y, width, height, max: 50, every: 0.5, keep: 60, when: 'paused == 0' })
+    // variables over time; per: 'throws' instead of every: a point each time that number grows
+```
 
-**Pictures** (`{ name }` for `costume('name')`; in pictures y grows downward; colours `'#rrggbb'`, `'#rrggbbaa'`, `mix(c1, c2, 0..1)`):
-**Ready-made; use them for everything they fit**: `pic.thing('star', { size: 48, color, step })`: apple banana orange grape strawberry watermelon cherry carrot egg bread burger pizza cake donut icecream candy · coin gem star heart key potion bomb gift crown sword shield trophy medal clock hourglass magnet bolt bag book pencil bulb bell lock flag balloon ball basketball check cross arrow · slime ghost bat robot ufo spider monster dragon skull bird fish butterfly bee crab turtle octopus dino snail · tree pine palm bush flower tulip grass rock log mushroom cactus cloud sun moon rainbow snowflake drop fire leaf planet earth · car topcar truck bus train rocket plane boat · house tower shop door opendoor chest openchest box barrel sign spike spring saw basket counter trash lamp cup. Creatures, fire, rocket, spring move with a second picture `{ step: 2 }`.
-`pic.animal('cat', { size: 70, pose: 'stand walk1 walk2 jump sit sleep', face: 'smile calm laugh sad angry surprised wink sleep worried', color, view: 'face' })`: cat dog rabbit bear panda fox pig mouse hamster lion tiger cow sheep monkey koala elephant frog chick duck penguin owl. All look to the right.
-`pic.svg(w, h, 'SVG inside')` **for what is special in your work** (the hero, the machine, the boss). House style: rounded shapes, one outline of 2-2.5 in a dark shade of the fill, the large shapes again with `fill="url(#ball)"` (round) or `url(#top)` (flat) as light, `filter="url(#shadow)"` or `url(#glow)` on a `<g>`, eyes with a white dot. A function gives the picture for a pose; 2-3 pictures make it move.
-`pic.person({ size: 90, view: 'full' | 'bust', face (as above), hair: 'short spiky bob long tail curly none', hairColor, skin, shirt, pants, shoes, hat: 'cap crown straw wizard helmet', hatColor, pose: 'stand walk1 walk2 cheer point hold' })` people.
-`pic.scene()` the background of the theme, or `pic.scene('hills', { time: 'day sunset night dawn', seed, ground: 60, color, sun: false, bare: true })` (`sun`, `bare`: when you bring the sun, the furniture yourself; the floor begins at y = ground - 135): hills forest city sea beach desert snow jungle farm volcano cave castle graveyard room classroom kitchen shop stage stadium underwater space moon candy sky, calm ones for boards and tools: pattern table paper neon. `pic.bubble(pic.thing('apple', { size: 40 }))` a speech bubble with a picture or a short text in it: what someone wants. `pic.text('제목', { size, color, gradient: [top, bottom], outline })` large letters. `pic.panel(w, h, { color, title })` a plate for texts to stand on.
-Plain: `pic.rect(w, h, color, { radius, border })` `pic.circle(d, color)` `pic.ellipse(w, h, color)` `pic.polygon(w, h, [[x, y], …], color)` `pic.rows(['.##.'], { '#': '#f00' }, { scale })` (pixel art) `pic.file('img/a.png')`
+**Pictures** (`{ name }` for `costume('name')`; in pictures y grows downward; colours `'#rrggbb'`, `'#rrggbbaa'`, `mix(c1, c2, 0..1)`). **Ready-made: use them for everything they fit**
+- `pic.thing('star', { size: 48, color, step })`: apple banana orange grape strawberry watermelon cherry carrot egg bread burger pizza cake donut icecream candy · coin gem star heart key potion bomb gift crown sword shield trophy medal clock hourglass magnet bolt bag book pencil bulb bell lock flag balloon ball basketball check cross arrow · slime ghost bat robot ufo spider monster dragon skull bird fish butterfly bee crab turtle octopus dino snail · tree pine palm bush flower tulip grass rock log mushroom cactus cloud sun moon rainbow snowflake drop fire leaf planet earth · car topcar truck bus train rocket plane boat · house tower shop door opendoor chest openchest box barrel sign spike spring saw basket counter trash lamp cup. Creatures, fire, rocket, spring move with a second picture `{ step: 2 }`.
+- `pic.animal('cat', { size: 70, pose: 'stand walk1 walk2 jump sit sleep', face: 'smile calm laugh sad angry surprised wink sleep worried', color, view: 'face' })`: cat dog rabbit bear panda fox pig mouse hamster lion tiger cow sheep monkey koala elephant frog chick duck penguin owl. All look to the right.
+- `pic.person({ size: 90, view: 'full' | 'bust', face (as above), hair: 'short spiky bob long tail curly none', hairColor, skin, shirt, pants, shoes, hat: 'cap crown straw wizard helmet', hatColor, pose: 'stand walk1 walk2 cheer point hold' })`
+- `pic.scene()` the background of the theme, or `pic.scene('hills', { time: 'day sunset night dawn', seed, ground: 60, color, sun: false, bare: true })` (sun, bare: when you bring the sun, the furniture yourself; the floor begins at y = ground - 135): hills forest city sea beach desert snow jungle farm volcano cave castle graveyard room classroom kitchen shop stage stadium underwater space moon candy sky, calm ones for boards and tools: pattern table paper neon.
+- `pic.svg(w, h, 'SVG inside')` **for what is special in your work** (the hero, the machine, the boss): rounded shapes, one outline of 2-2.5 in a dark shade of the fill, the large shapes again with `fill="url(#ball)"` (round) or `url(#top)` (flat) as light, `filter="url(#shadow)"` or `url(#glow)` on a `<g>`, eyes with a white dot; 2-3 pictures from a function make it move.
+- `pic.panel(w, h, { color, title })` a plate for texts · `pic.bubble(pic.thing('apple', { size: 40 }))` what someone wants · `pic.text('제목', { size, color, gradient: [top, bottom], outline })` large letters · `pic.rect(w, h, color, { radius, border }) pic.circle(d, color) pic.ellipse(w, h, color) pic.polygon(w, h, [[x, y], …], color) pic.rows(['.##.'], { '#': '#f00' }, { scale })` (pixel art) `pic.file('img/a.png')`
 
-**Sounds** `sound('coin')` is enough: jump coin hit hurt explosion shoot kick bounce click select powerup win lose whoosh step tick correct wrong place drop clear door alarm bell splash cheer engine magic type; piano `sound('C4')` `'C#4'` … from C3 to C6, drums `kick_drum snare hihat clap tom`. Own: `sound('snd/a.mp3')` in `sounds`.
+**Sounds** `sound('coin')` is enough: jump coin hit hurt explosion shoot kick bounce click select powerup win lose whoosh step tick correct wrong place drop clear door alarm bell splash cheer engine magic type; piano `sound('C4')` `'C#4'` … from C3 to C6, drums kick_drum snare hihat clap tom. Own: `sound('snd/a.mp3')` in `sounds`.
 
 ## Make it good
 
-- **One look**: `theme`, then `title`, `hud`, `ambient`, `bgm`; things from `pic.thing`, `pic.animal`, `pic.person` and your own `pic.svg`. No plain background, no emoji or bare circles for what is played with. What you play is the brightest, danger red. Things 34-70 large, the hero of a calm work (pet, story) 100-140, texts 14 or more on a plate, buttons 30 high or more.
-- **Place things by a plan**: `hud` along the top (y 105…130), buttons (`row`) or a line of help along the bottom (y -105…-130), the play between; a square board takes the full height, display (`down: true`) and buttons at its sides. The title scene has only what `title` makes.
-- **Whatever happens is seen and heard**: what is pressed, active or hit changes its look (another picture, `bop`, `effect('brightness', 30)`); a sound for every press, hit, gain and end; `burst` `popup` `flash`; what is given or bought goes there (`fly`), amounts are a `bar`, not only a number; things move smoothly (`approach`, `lerp`, ease), nothing just appears (`popIn`).
-- **A game that is played twice**: 6-10 things on the stage, easy for 10 seconds, then every 15-20 seconds something NEW, told by `banner` (**faster or more is not new**): a foe that moves in another way, a special thing (magnet, shield, slow time, triple shot: 5 seconds, seen while it lasts), at the end a boss (`bar`, `bgm('battle')`). Doing well several times in a row is worth more. Lives or a time, a best record, 0-3 stars, "again". Hit areas slightly smaller than the picture, catching areas larger.
-- **A tool, simulation or lesson**: three or more things to change or press that change what happens (`slider`, `button`), what is chosen is marked, each step looks and sounds different, a sentence says what happens and why (`write`), a `graph`, a way back. **A story**: faces that change, another background and `bgm` for each mood, choices that matter, three endings.
+- **One look**: `theme`, then `title`, `hud`, `ambient`, `bgm`; ready pictures and your own `pic.svg`. No plain background, no emoji or bare circles for what is played with. What you play is the brightest, danger red. Things 34-70 large, the hero of a calm work (pet, story) 100-140, texts 14 or more on a plate, buttons 30 high or more.
+- **Place things by a plan**: `hud` along the top (y 105…130), buttons (`row`) or a line of help along the bottom (y -105…-130), the play between; a square board takes the full height, display (`down: true`) and buttons at its sides.
+- **Whatever happens is seen and heard**: what is pressed, active or hit changes its look (another picture, `bop`, `effect('brightness', 30)`); a sound for every press, hit, gain and end; `burst` `popup` `flash`; what is given or bought goes there (`fly`), amounts are a `bar`; things move smoothly (`approach`, `lerp`, ease), nothing just appears (`popIn`).
+- **A game that is played twice**: 6-10 things on the stage, easy for 10 seconds, then every 15-20 seconds something NEW, told by `banner` (**faster or more is not new**): a foe that moves in another way, a special thing (magnet, shield, slow time: 5 seconds, seen while it lasts), at the end a boss (`bar`, `bgm('battle')`). Doing well several times in a row is worth more. Lives or a time, a best record, 0-3 stars, "again". Hit areas slightly smaller than the picture, catching areas larger.
+- **A tool, simulation or lesson**: three or more things to change or press that change what happens (`slider`, `button`), what is chosen is marked, each step looks and sounds different, a sentence says what happens and why, a `graph`, a way back. **A story**: faces that change, another background and `bgm` for each mood, choices that matter, three endings.
 
 ## test.mjs
 
 Everything can be chained.
-`t.frames(n)` `t.seconds(s)` `t.press('right', frames)` `t.hold('left', 'space')` (from now on just these; `t.hold()` none) `t.keyDown(k)` `t.keyUp(k)` `t.click('id')` (the third clone seen: `t.click('id', 3)`) `t.click(x, y)` `t.mouse(x, y)` `t.mouseDown(x, y)` `t.mouseUp()` `t.drag(x1, y1, x2, y2, frames)` `t.answer(text)` (for the open `ask`, or the next) `t.next()` (`talk` on to the next choice, `t.next(1)` one line) `t.choose(2)` (also the buttons of `ending`) `t.restart()` (stop and start) `t.clock(7, 29, 55)` (the time of day) · `t.get('score')` `t.set('score', 9)` `t.set('CELLS', [1, 2])` `t.put('hero', x, y)` (one that keeps its place in variables: `t.set`) `t.list('L')` (from 0) `t.object('id')` → `{ x, y, visible, size, rotation, costume, text, vars, clones: […] }` · `t.expect(condition, 'what is wrong, with the value now')` `t.shot('이름')` `t.log(…)`
-Test what the work must do: it moves, counts, ends, starts again; **winning, losing, every special thing once** (the check names the lines nobody passed through). Messages, clones and scenes act in the next frame: `t.frames(3)` after a click. Unknown length: a loop with `t.frames(1)`. To reach a late state set the variables. `t.shot` whatever is worth seeing.
-`t.solve({ keys, goal, lost, progress, who })` tries keys thousands of times: can a level be finished at all? (`help.mjs solve`)
+```
+t.frames(n) t.seconds(s) t.press('right', frames) t.hold('left', 'space') (from now on just these; t.hold(): none) t.keyDown(k) t.keyUp(k)
+t.click('id') t.click('id', 3) (the third clone seen) t.click(x, y) t.mouse(x, y) t.mouseDown(x, y) t.mouseUp() t.drag(x1, y1, x2, y2, frames)
+t.answer(text) (for ask) t.next() (talk on to the next choice; t.next(1): one line) t.choose(2) (also the buttons of ending) t.restart() t.clock(7, 29, 55) (the time of day)
+t.get('score') t.set('score', 9) t.set('CELLS', [1, 2]) t.list('L') (from 0) t.put('hero', x, y) (one that keeps its place in variables: t.set)
+t.object('id') → { x, y, visible, size, rotation, costume, text, vars, clones: […] }
+t.expect('score >= 150 && hero.x > 0') (a text about variables, lists (from 0) and objects: when it is not so, their values are told; or a condition and what to say)
+t.until('open === 1', 10) (lets time pass until it is so, at most 10 seconds) t.shot('이름') t.log(…)
+t.solve({ keys, goal, lost, progress, who }) can a level be finished at all? (help.mjs solve)
+```
+Test what the work must do: it moves, counts, ends, starts again; **winning, losing, every special thing once**. Messages, clones and scenes act in the next frame: `t.frames(3)` after a click. To reach a late state set the variables. `t.shot` whatever is worth seeing.
 
-## Speed
+## Speed, 3D
 
-A frame (16 ms, at `speed: 30` 33 ms) has room for about 10,000 blocks. The check estimates it and names the costly functions. Too slow: draw what stays still once, by another object, the rest only when it changed; `speed: 30`; `options: { inner: 0 }` in work.mjs (`let` inside `on` then costs a sixth); tables from `work.mjs`; a board of clones draws itself at a `broadcast`, not every frame. More: `help.mjs 느림`.
-
-## 3D
-
-One object seen from all sides: `views(model, …)`, `turnTo(…)` (`--from planet`). A 3D world: `--from kick3d`. First `node tools/help.mjs 3d`.
+A frame (16 ms, at `speed: 30` 33 ms) has room for about 10,000 blocks; the check names the costly functions. Its time is that of a fast computer, a laptop or tablet takes about twice as long. Too slow: draw what stays still once, by another object, the rest only when it changed; `speed: 30`; `options: { inner: 0 }` in work.mjs (`let` inside `on` costs a sixth); `help.mjs 느림`.
+3D: one object seen from all sides `views(model, …)`, `turnTo(…)` (`--from planet`), a world `--from kick3d`. First `help.mjs 3d`.

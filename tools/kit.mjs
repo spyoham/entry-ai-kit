@@ -74,7 +74,7 @@ function filled(w, h, markup) {
 /** Pictures. Every one takes a last { name } (the name `costume('name')` finds it by). */
 export const pic = {
     /** a picture file (png, jpg, svg) of the work's folder */
-    file: (file, { name, w, h } = {}) => ({ name: name ?? String(file).replace(/^.*[\\/]/, '').replace(/\.(png|jpe?g|svg|gif|bmp)$/i, ''), file, ...(w && h ? { w, h } : {}) }),
+    file: (file, { name, w, h } = {}) => ({ own: true, name: name ?? String(file).replace(/^.*[\\/]/, '').replace(/\.(png|jpe?g|svg|gif|bmp)$/i, ''), file, ...(w && h ? { w, h } : {}) }),
     /** one transparent pixel: for an object that only draws with the pen */
     blank: ({ name = 'blank' } = {}) => ({ name, buf: encodePng(1, 1, new Uint8Array(4)), w: 1, h: 1, density: 1 }),
     /**
@@ -82,7 +82,7 @@ export const pic = {
      * Ready to use in it: fill="url(#ball)" (light and shade over a round thing: draw it once more on top), "url(#top)" (over a flat thing),
      * filter="url(#shadow)", "url(#glow)", "url(#blur)". <text data-fit="80"> is never wider than 80.
      */
-    svg: (w, h, markup, { name = 'svg' } = {}) => Object.assign(svgPicture(w, h, markup, { name }), { covers: filled(w, h, markup) }),
+    svg: (w, h, markup, { name = 'svg' } = {}) => Object.assign(svgPicture(w, h, markup, { name }), { covers: filled(w, h, markup), own: true }),
     /** large letters as a picture (a title, a sign): { size, color, gradient: [upper, lower], outline, outlineWidth, shadow, bold }. \n makes lines */
     text: (text, options) => Object.assign(textPicture(text, options), { words: true, about: [wide(text, options?.size ?? 40) + 12, String(text).split('\n').length * (options?.size ?? 40) * 1.2] }),
     /** a plate for texts to stand on, in the look of the theme: { color, border, radius, title, titleColor } */
@@ -152,10 +152,10 @@ export const pic = {
                 out[b + 3] = Math.round(oa * 255);
             }
         }
-        return pixels(name, w, h, out, DENSITY);
+        return Object.assign(pixels(name, w, h, out, DENSITY), { own: true });
     },
     /** f(x, y) -> a colour or null, for every pixel (x, y whole numbers from 0); { smooth: true } asks 9 points inside each pixel instead */
-    paint: (w, h, f, { name = 'paint', smooth = false } = {}) => painted(name, w, h, f, smooth),
+    paint: (w, h, f, { name = 'paint', smooth = false } = {}) => Object.assign(painted(name, w, h, f, smooth), { own: true }),
     /**
      * Pixel art from rows of characters: rows ['.##.', '#..#'], palette { '#': '#ff0000' } ('.' and ' ' are
      * transparent), each character `scale` pixels wide.
@@ -196,7 +196,10 @@ export function sprite(id, { name = id, pictures = [pic.blank()], sounds = [], x
  */
 export function button(id, { text = '확인', name = [text].flat()[0], state = null, chosen = null, x = 0, y = 0, width, height, color, textColor, fontSize, radius, scale = 1, visible = true, scene = null, sound: noise = 'click', sounds = [] } = {}) {
     const given = Object.fromEntries(Object.entries({ width, height, color, textColor, fontSize, radius }).filter(([, v]) => v !== undefined));
-    const texts = [text].flat(), each = chosen ? 4 : 3;
+    const texts = [text].flat(), each = chosen ? 4 : 3, size = fontSize ?? Math.round((height ?? 40) * 0.45);
+    // (letters that do not fit get smaller: how small?)
+    const long = texts.reduce((a, t) => (wide(t, size) > wide(a, size) ? t : a), ''), room = (width ?? 130) - 16, need = wide(long, size);
+    if (need > room && (size * room) / need < 9) remark(`button('${id}'): "${long}" 이(가) 단추에 들어가느라 글자가 너무 작아집니다 (${Math.floor((size * room) / need)}). width 를 ${Math.ceil((need * Math.min(size, 12)) / size / 10) * 10 + 20} 으로 하거나 글을 줄입니다`);
     const o = sprite(id, { name, pictures: texts.flatMap((t, i) => buttonPictures(t, { ...given, chosen: !!chosen, name: texts.length > 1 ? String(i + 1) : '' })), sounds: [...(noise ? [sfx(noise)] : []), ...sounds], x, y, scale, visible, scene, rotateMethod: 'none' });
     o.source = `let ${id}$look = 1;
 // 단추 "${String(texts[0]).replace(/\s+/g, ' ')}": 마우스를 올리면 밝게, 누르면 들어가게
@@ -239,6 +242,7 @@ on(['start', 'scene'], '${id}', function () {
 });
 on(['start', 'scene'], '${id}_label', function () { let was = '?'; for (;;) { if (${value} != was) { was = ${value}; write(\`${label} \${was}\`); } } });
 `;
+    words.ready = track.ready = true;
     return [knob, words, track];
 }
 
@@ -267,7 +271,9 @@ ${all.map((l) => { const s = `<path d="M${r1(at)} ${row - 4} h12" stroke="${l.co
 ${[0, 1, 2, 3, 4].map((k) => `<path d="M${r1(left)} ${r1(top + ((bottom - top) * k) / 4)} H${right}" stroke="${words}" stroke-opacity="${k === 4 ? 0.75 : 0.16}" stroke-width="${k === 4 ? 1.6 : 1}"/>`).join('')}
 <path d="M${r1(left)} ${top} V${bottom}" stroke="${words}" stroke-opacity=".75" stroke-width="1.6"/>
 ${xName ? `<text x="${right}" y="${height - 11.5}" font-size="9.5" text-anchor="end" fill="${faint}">${safe(xName)} →</text>` : ''}`, { name: 'graph' });
-    const X = x - width / 2, Y = y + height / 2, tall = bottom - top, last = (l) => `${l}[${l}.length]`;
+    const tall = bottom - top, half = tall >= 27;
+    if (tall < 20) remark(`graph('${id}'): 높이가 ${height} 이면 선을 그릴 곳이 ${Math.max(0, Math.round(tall))} 뿐입니다. height 를 ${Math.ceil((height + 50 - tall) / 10) * 10} 으로 합니다`);
+    const X = x - width / 2, Y = y + height / 2, last = (l) => `${l}[${l}.length]`;
     const step = Math.round((right - left) / (keep - 1) * 100) / 100, high = (v) => `${r1(Y - bottom)} + (clamp(${v}, ${min}, ${id}_top) - ${min}) * high`;
     const anew = `${all.map((l) => `${l.list} = [];`).join(' ')} ${id}_top = ${max};${per ? ` ${id}_step = 1; ${id}_n = 0;` : ''} eraseAll();`;
     const push = (gap) => `${all.map((l) => `${gap}${l.list}.push(${l.value});`).join('\n')}
@@ -318,10 +324,10 @@ ${taller('            ', (l) => last(l.list))}
     }
 });`}
 on(['start', 'scene'], '${id}_high', function () { let was = '?'; for (;;) { if (${id}_top != was) { was = ${id}_top; write(was < 10000 ? was : \`\${Math.round(was / 1000) / 10}만\`); } } });
-on(['start', 'scene'], '${id}_half', function () { let was = '?'; for (;;) { if (${id}_top != was) { was = ${id}_top; let middle = (was + ${min}) / 2; write(middle < 10000 ? middle : \`\${Math.round(middle / 1000) / 10}만\`); } } });
-`;
+${half ? `on(['start', 'scene'], '${id}_half', function () { let was = '?'; for (;;) { if (${id}_top != was) { was = ${id}_top; let middle = (was + ${min}) / 2; write(middle < 10000 ? middle : \`\${Math.round(middle / 1000) / 10}만\`); } } });
+` : ''}`;
     const number = (part, text, py) => textBox(id + part, { name: `${title || '그래프'} 눈금`, text: String(text), x: r1(X + left - 5), y: r1(Y - py), fontSize: 11, align: 'right', color: faint, scene });
-    return [number('_high', max, top), number('_half', (max + min) / 2, (top + bottom) / 2), number('_low', min, bottom), pen, sprite(id + '_plate', { name: `${title || '그래프'} 판`, x, y, scene, pictures: [plate] })];
+    return [number('_high', max, top), ...(half ? [number('_half', (max + min) / 2, (top + bottom) / 2)] : []), number('_low', min, bottom), pen, sprite(id + '_plate', { name: `${title || '그래프'} 판`, x, y, scene, pictures: [plate] })];
 }
 
 const movable = (things, moved) => Object.defineProperty(things, 'moved', { value: moved });

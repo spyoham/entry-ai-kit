@@ -2,6 +2,7 @@
 // objects and the code for them are put in front of the scenes where it is called.
 // Part of the Entry AI kit. Made by spyoham.
 import { visit } from './lower.mjs';
+import { labels, pressable } from './placing.mjs';
 import { sprite, textBox, sfx, pic, readySound, readyNames } from './kit.mjs';
 import { svgPicture, css, inlay } from './svg.mjs';
 import { thing, THING_NAMES } from './things.mjs';
@@ -18,6 +19,7 @@ export const EXTRAS = {
     banner: ["banner(text, more = '')", "큰 글이 띠를 타고 들어와 1초 머물다 나감, 기다리지 않음 (banner('2판', '돌이 더 빨라져요'))"],
     talk: ["talk(who, text, face = '')", "말 상자에 한 글자씩 나오고, 읽는 사람이 스페이스·엔터·클릭으로 넘길 때까지 기다림. who가 ''면 이름 없이. face: calm smile laugh sad angry surprised wink sleep worried (work.mjs 의 people 에 있는 사람일 때 얼굴 그림이 나옴)"],
     choose: ["choose(a, b, c = '', d = '')", '고를 것 2~4개를 보이고 고를 때까지 기다림 (클릭이나 숫자 키). 고른 번호는 CHOICE'],
+    keepApart: ["keepApart(r = 40, only = '')", "복제본끼리 겹치지 않게: 복제본의 되풀이 끝에서 프레임마다 한 번 부르면 r 보다 가까운 것에서 조금씩 비켜남 (한곳으로 모이는 물고기, 좀비, 사람들). only: 'x' 면 좌우로만 (땅 위를 걷는 것). 자리를 변수에 두는 복제본은 goto(px, py); keepApart(40); px = x(); py = y();"],
     ending: ["ending(title, text = '', a = '다시 하기', b = '', stars = -1)", "끝 화면: 어두워지고 결과 판이 내려와 단추를 누를 때까지 기다림 (스페이스는 첫 단추). 제목에 성공, 승리, 축하, 클리어, 통과, 완성, 신기록 … 이 있으면 색종이가 날림. 그 다음에 scene('게임') 처럼 이어 감. 단추가 둘이면 누른 번호는 CHOICE. stars: 0~3 이면 별 셋 가운데 그만큼 금빛으로 하나씩 뜸 (그때 text 는 두 줄까지)"],
 };
 const FACES = ['calm', 'smile', 'laugh', 'sad', 'angry', 'surprised', 'wink', 'sleep', 'worried'];
@@ -159,6 +161,60 @@ function flash(color = 'white', strength = 60) { FX_FLASH_COLOR = color; FX_FLAS
             show();
             FX_FLASH -= 300 / FPS;
             if (FX_FLASH <= 0) { hide(); }
+        }
+    }
+});
+` }),
+    },
+    keepApart: {
+        code: `let APART_X = [], APART_Y = [], APART_DX = [], APART_DY = [], APART_SX = [], APART_SY = [];
+let APART_N = 0, APART_R = 40;
+// r 보다 가까운 다른 것에서 조금씩 비켜남 (되풀이 끝에서 프레임마다 한 번). 얼마나 비킬지는 '비켜나기' 오브젝트가 셈
+function keepApart(r = 40, only = '') {
+    APART_N += 1;
+    let me = APART_N;
+    if (APART_R != r) { APART_R = r; }
+    if (APART_X.length < me) {
+        APART_X.push(x()); APART_Y.push(y());
+        APART_DX.push(0); APART_DY.push(0); APART_SX.push(0); APART_SY.push(0);
+    } else { APART_X[me] = x(); APART_Y[me] = y(); }
+    moveX(APART_DX[me]);
+    if (only != 'x') { moveY(APART_DY[me]); }
+}
+`,
+        scene: (n, scene) => ({ objects: [sprite(`apart${n}_`, { name: '비켜나기', visible: false, scene })], source: `on(['start', 'scene'], 'apart${n}_', function () {
+    APART_N = 0;
+    APART_X = []; APART_Y = []; APART_DX = []; APART_DY = []; APART_SX = []; APART_SY = [];
+    let i = 1, j = 2, all = 0, gx = 0, gy = 0, near = 0, full = 0;
+    for (;;) {
+        all = APART_N;
+        APART_N = 0;
+        near = 1 / (APART_R * APART_R);
+        full = 0;
+        // 둘씩 견줌: 프레임마다 서른 쌍까지, 다 견주면 얼마나 비킬지 알림
+        if (all > 1) { for (let n = 1; n <= 30; n++) {
+            if (full == 0) {
+                if (j > all) { j = all; }
+                if (i >= j) { i = 1; j = 2; }
+                gx = APART_X[i] - APART_X[j] - 0.7;          // (꼭 같은 자리면 번호가 앞선 것이 왼쪽으로)
+                gy = APART_Y[i] - APART_Y[j];
+                let close = 1 - (gx * gx + gy * gy) * near;
+                if (close > 0) {
+                    APART_SX[i] += gx * close; APART_SY[i] += gy * close;
+                    APART_SX[j] -= gx * close; APART_SY[j] -= gy * close;
+                }
+                j += 1;
+                if (j > all) { i += 1; j = i + 1; if (i >= all) { full = 1; i = 1; j = 2; } }
+            }
+        } }
+        if (full == 1) {
+            let most = 180 / FPS, much = 470 / FPS / APART_R;
+            for (let k = 1; k <= all; k++) {
+                APART_DX[k] = clamp(APART_SX[k] * much, -most, most);
+                APART_DY[k] = clamp(APART_SY[k] * much, -most, most);
+                APART_SX[k] = 0;
+                APART_SY[k] = 0;
+            }
         }
     }
 });
@@ -581,21 +637,20 @@ export function extrasFor({ ast, own, scripts }, work, data = {}) {
     out.ends = [...where.ending];
     const flying = where.fly.size ? flyers(ast, work.objects, data) : [];
     // what lies in front for a moment gives a click on to the objects of the work that can be clicked there
-    const over = new Set(['popup', 'fly', 'burst', 'flash', 'banner'].flatMap((n) => [...where[n]])), pressed = new Set(), hand = [];
-    for (const st of ast.body) {
-        const c = st.type === 'ExpressionStatement' && st.expression.type === 'CallExpression' && st.expression.callee.name === 'on' ? st.expression.arguments : [], list = (a) => (a?.type === 'ArrayExpression' ? a.elements : [a]).map((x) => x?.value);
-        if (list(c[0]).includes('objectClick')) for (const id of list(c[1])) if (sceneOf.has(id) && over.has(sceneOf.get(id))) pressed.add(id);
-    }
+    const over = new Set(['popup', 'fly', 'burst', 'flash', 'banner'].flatMap((n) => [...where[n]])), able = pressable(ast), pressed = new Set([...able].filter((id) => sceneOf.has(id) && over.has(sceneOf.get(id)))), hand = [];
     const handing = new Set([...pressed].map((id) => sceneOf.get(id)));
-    for (const name of ['popup', 'fly', 'burst', 'flash', 'ending', 'banner', 'choose', 'talk']) {
+    for (const name of ['keepApart', 'popup', 'fly', 'burst', 'flash', 'ending', 'banner', 'choose', 'talk']) {
         if (!where[name].size) continue;
         const { code } = PARTS[name];
         out.source += typeof code === 'function' ? code(faces) : code;
-        [...where[name]].forEach((s, i) => { const part = PARTS[name].scene(i + 1, s, faces.map((p) => ({ ...p })), flying); add(part); if (handing.has(s) && !/ending|choose|talk/.test(name)) hand.push(...part.objects.map((o) => o.id)); });
+        [...where[name]].forEach((s, i) => { const part = PARTS[name].scene(i + 1, s, faces.map((p) => ({ ...p })), flying); add(part); if (handing.has(s) && !/ending|choose|talk|keepApart/.test(name)) hand.push(...part.objects.map((o) => o.id)); });
     }
+    // (and the text on a button made of a picture and a text)
+    const written = work.asIs ? new Map() : labels(work.objects.flat(Infinity), able, first);
+    for (const [text, on] of written) { hand.push(text); pressed.add(on); }
     if (hand.length && !work.asIs) {
-        out.through = { message: '효과를 누름', ids: pressed };
-        out.source += `// 효과가 앞에 떠 있는 동안에도 그 아래의 것이 눌리게 함
+        out.through = { message: '앞의 것을 누름', ids: pressed };
+        out.source += `// 앞에 떠 있는 효과나 글을 눌러도 그 아래의 것이 눌리게 함
 on('objectClick', [${hand.map((id) => `'${id}'`).join(', ')}], function () { broadcast('${out.through.message}'); });\n`;
     }
     // (a tune that is played again and again by soundWait goes on over the next scene, and over itself when the scene begins anew)

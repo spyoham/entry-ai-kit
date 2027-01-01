@@ -207,7 +207,7 @@ export function makeOps(vm) {
             c.scaleOriginX = src.scaleX; c.scaleOriginY = src.scaleY;
         }
         c.visible = src.visible; c.flip = src.flip;
-        c.picture = src.picture; c.hsv = src.hsv; c.hue = src.hue; c.brightness = src.brightness; c.alpha = src.alpha;
+        c.picture = src.picture; c.hsv = src.hsv; c.hue = src.hue; c.brightness = src.brightness; c.alpha = src.alpha; c.filters = src.filters; paint(c);
         c.text = src.text || src.type !== 'textBox' || vm.tessvm ? src.text : target.firstText; c.colour = src.colour; c.bgColor = src.bgColor; c.fontSize = src.fontSize;
         c.fontFamily = src.fontFamily; c.fontBold = src.fontBold; c.fontItalic = src.fontItalic;
         c.firstFontStill = !vm.tessvm && src.fontSize === 20 && src.fontFamily === 'Nanum Gothic' && !src.fontBold && !src.fontItalic;
@@ -511,6 +511,7 @@ export function makeOps(vm) {
     O.setPicture = (e, value) => {
         if (e.type !== 'sprite') return;
         e.setImage(e.target.getPicture(value));
+        paint(e);
     };
     // (kit) Entry's own words for it say nothing: a text box has no effects and no pictures, the work stops there
     const none = (e, what) => { if (e.type === 'textBox') throw new Error(`글상자에는 ${what} 없습니다 (엔트리에서는 여기서 작품이 멈춤)`); };
@@ -522,15 +523,23 @@ export function makeOps(vm) {
         const index = pictures.indexOf(e.picture);
         if (which !== 'prev') e.setImage(pictures[index === n - 1 ? 0 : index + 1]);
         else e.setImage(pictures[index === 0 ? n - 1 : index - 1] ?? pictures[n - 1]);
+        paint(e);
     };
     // (the transparency is kept between its limits, the brightness goes on beyond them: only what is drawn has a limit)
     const applyEffect = (e) => { e.alpha = clamp(e.alpha, 0, 1); };
+    // (for the check) with a colour or a brightness on it a picture is painted anew, dot by dot, whenever an effect or the picture changes:
+    // vm.painted, how many dots for which object. effect: the one that was set (Entry puts its filter on even when it is 0)
+    const paint = (e, effect) => {
+        if (effect) e.filters = (e.hsv !== 0 || effect === 'color') + (e.hue !== 0) + (e.brightness !== 0 || effect === 'brightness');
+        if (e.filters > 0) (vm.painted ??= new Map()).set(e.target.id, (vm.painted.get(e.target.id) ?? 0) + e.filters * e.width * e.height);
+    };
     O.addEffect = (e, effect, v) => {
         none(e, '효과가');
         if (effect === 'color') e.hsv = v + e.hsv;
         else if (effect === 'brightness') e.brightness = v + e.brightness;
         else if (effect === 'transparency') e.alpha -= v / 100;
         applyEffect(e);
+        paint(e, effect);
     };
     O.setEffect = (e, effect, v) => {
         none(e, '효과가');
@@ -538,6 +547,7 @@ export function makeOps(vm) {
         else if (effect === 'brightness') e.brightness = v;
         else if (effect === 'transparency') e.alpha = 1 - v / 100;
         applyEffect(e);
+        paint(e, effect);
     };
     O.resetEffects = (e) => {
         if (e.type !== 'sprite') return;
@@ -545,6 +555,7 @@ export function makeOps(vm) {
         e.hue = 0;
         e.brightness = 0;
         e.alpha = 1;
+        e.filters = 0;
     };
     // The effect blocks of older Entry versions, two that set and two that add. Their colour is a turn of the hue
     // in degrees (the newer blocks' is another filter); two of them know "opacity", how opaque the object is, two "transparency".

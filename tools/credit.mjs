@@ -19,5 +19,6 @@ export function checkCredit({ quiet = false } = {}) {
         console.error(`${KIT}: 만든이 표기(${MAKER})가 ${missing.join(', ')} 에서 지워졌습니다. 표기를 되돌려 놓아야 도구가 돕니다.`);
         process.exit(3);
     }
-    if (!quiet) console.log(CREDIT);
+    // (check.mjs --entry: two tools one after the other say it once)
+    if (!quiet && !process.env.ENTRY_AI_KIT_SAID) console.log(CREDIT);
 }

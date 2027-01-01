@@ -28,6 +28,7 @@ export const mistakes = [
     ['여러 줄짜리 정렬 함수', run('  L.sort((a, b) => { return a - b; });', 'let L = [];\n'), /main\.js:3 .*sort\(\(a, b\) => b - a\)/],
     ['setTimeout', run('  setTimeout(1, 2);'), /main\.js:2 .*waitSec/],
     ['글상자의 효과', "on('start', 't', function () { effect('transparency', 50); });\n", /main\.js:1 .*no effects.*pic\.text/],
+    ['글상자가 아닌 것에 쓰기', run("  write('a', 'x');"), /main\.js:2 write\('a', …\): 'a' 은\(는\) 글상자가 아닙니다 \(글상자: t\)/],
     ['모르는 이벤트', 'on("tick", "a", function () {\n});\n', /main\.js:1 .*tick/],
 ];
 
@@ -40,5 +41,6 @@ export const warnings = [
     ['빈 글자로 시작하는 오브젝트 변수', 'let a$s = "";\n' + run('  say(a$s);'), /main\.js:1 .*0/],
     ['여럿이 부르는 drag', "let n = 0;\n" + ['a', 't'].map((k) => `on("start", "${k}", function () {\n  for (;;) { drag(); moveX(DRAG_X); }\n});\n`).join(''), /main\.js:3 drag\(\) 는 .*: a, t 가 저마다 .*dragMe\(\)/],
     ['0번을 채운 리스트', 'const NAMES = ["", "사과", "배"];\nlet HAS = [0, 1, 1];\n' + run('  say(NAMES[1]); HAS[2] = 0;'), /main\.js:1 .*NAMES\[1\] 이 빈 글.*HAS 의 첫 값도/],
+    ['글자만 눌리는 글상자', "on('objectClick', 't', function () { write('x'); });\n", /main\.js:1 on\('objectClick', 't', \.\.\.\): a text box without a background/],
     ['글상자가 아닌 곳에 write', run('  write("x");'), /main\.js:2 .*write/],
 ];
