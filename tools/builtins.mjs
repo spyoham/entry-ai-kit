@@ -13,7 +13,8 @@ const T = {
     charAt: ['v', 's, i', 'i번째 글자 (1부터, 범위 밖이면 멈춤)'], substr: ['v', 's, 처음, 끝', '처음부터 끝 번째까지 (범위 밖이면 멈춤)'],
     indexOf: ['v', 's, t', 't가 처음 나오는 자리 (없으면 0)'], replace: ['v', 's, old, new', '모두 바꾸기'], countOf: ['v', 's, t', 's 안의 t 개수'],
     upper: ['v', 's', '대문자로'], lower: ['v', 's', '소문자로'], reverse: ['v', 's', '뒤집기'], isNumber: ['b', 'v', '숫자인가'],
-    rgb: ['v', 'r, g, b', "'#rrggbb' 글자 (0-255)"], bool: ['b', 'v', '값을 조건으로'],
+    rgb: ['v', 'r, g, b', "'#rrggbb' 글자 (0-255)"], bool: ['b', 'v', '값을 조건으로'], until: ['b', '조건', "'~이 될 때까지': while (until(조건)) 은 while (!조건) 과 같음 (가져온 작품의 블록 모양)"],
+    raw: ['b', '블록 이름, 자리*', '가져온 작품에서, 보통 문법으로 적을 수 없는 블록을 그대로 적은 것'],
     // input, time
     key: ['b', "키 ('left', 'space', 'a', 39 …)", '그 키가 눌려 있는가'], mouseX: ['v', '', '마우스 x'], mouseY: ['v', '', '마우스 y'],
     mouseDown: ['b', '', '마우스를 누르고 있는가'], objectClicked: ['b', '', '이 오브젝트를 누르고 있는가'],

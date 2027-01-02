@@ -6,6 +6,7 @@ import { BUILTINS, KEYS, TEXTS, keyCode } from './builtins.mjs';
 import { partIndex } from './parts.mjs';
 import { EXTRAS } from './extras.mjs';
 import { NATIVE } from './ejs.mjs';
+import { silent, isHat, wellFormed } from './exact.mjs';
 import * as exact from './runner/exact.js';
 
 export const parsed = (x) => (typeof x === 'string' ? JSON.parse(x || '[]') : x ?? []);
@@ -20,7 +21,7 @@ export const literal = (v) => (numeral(v) ? String(Number(v)) : typeof v === 'bo
 /* ---------------------------------------------------------------- names --- */
 
 const NOT_THESE = ('break case catch class const continue debugger default delete do else enum export extends false finally for function if implements import in instanceof interface let new null package private protected public return static super switch ' +
-    'this throw true try typeof var void while with yield await async of get set undefined NaN Infinity arguments eval Math Array Number String Object on rep block paged FPS CHOICE timer answer').split(' ');
+    'this throw true try typeof var void while with yield await async of get set undefined NaN Infinity arguments eval Math Array Number String Object on rep block raw until paged FPS CHOICE timer answer').split(' ');
 /** a name that JavaScript takes: letters, digits and _ */
 function tidy(name, other) {
     let s = text(name).normalize('NFC').replace(/[^\p{L}\p{Nd}_]+/gu, '_').replace(/_{2,}/g, '_').replace(/^_+|_+$/g, '');
@@ -47,7 +48,7 @@ function numbered() {
 /* ------------------------------------------------------ what blocks are --- */
 
 /** wait_until_true(not(continue_repeat)): the loop goes round again within the frame */
-export const isTrick = (b) => b?.type === 'wait_until_true' && b.params?.[0]?.type === 'boolean_not' && /^(continue|stop)_repeat$/.test(b.params[0].params?.[1]?.type ?? '');
+const isTrick0 = (b) => b?.type === 'wait_until_true' && b.params?.[0]?.type === 'boolean_not' && /^(continue|stop)_repeat$/.test(b.params[0].params?.[1]?.type ?? '');
 const LOOPS = new Set(['repeat_basic', 'repeat_inf', 'repeat_while_true']);
 /** f(block, parent) for every block of a list, those in its places and inside it too */
 export function each(list, f) {
@@ -60,6 +61,7 @@ export function each(list, f) {
 }
 /** the tricks and continue_repeat that belong to the loop with this body */
 function jumps(list, out = []) {
+    const isTrick = isTrick0;
     for (const b of list ?? []) {
         if (isTrick(b) || b?.type === 'continue_repeat') out.push(b);
         else if (b && !LOOPS.has(b.type)) for (const st of b.statements ?? []) jumps(st, out);
@@ -89,12 +91,17 @@ class Gone extends Error {}
 /* ------------------------------------------------------------ decompile --- */
 
 /**
+ * rough: a Set of blocks that have to be written as raw('type', …), because the usual words for them make other blocks (or 'all'). With
+ *   it every block is written down, so that the code makes exactly these blocks again (tools/exact.mjs); without it the code only does the same
  * project: as Entry keeps it. native: names of functions that begin with '엔트리 그대로' (see ejs.mjs). -> {
  *   source: the code, names: { name in the code: what the work shows } (work.mjs), objects: [{ id, was, scene, … }], scenes: [names],
  *   variables: [{ code, id, list, raw }], functions: [{ code, id, blocks, line }], scripts: [{ object, event, blocks, line }],
  *   missing: Map(why -> how often), detached: number of blocks that hang nowhere }
  */
-export function decompile(project, { header = '', native = new Set() } = {}) {
+export function decompile(project, { header = '', native = new Set(), rough = null } = {}) {
+    const isRough = (b) => !!rough && (rough.has(b) || rough.has('all'));
+    const clean = (b) => { let hit = true; if (rough?.size) each([b], (x) => { if (isRough(x)) hit = false; }); return hit; };
+    const isTrick = (b) => isTrick0(b) && clean(b);
     const missing = new Map(), names = {};
     const lost = (why) => { missing.set(why, (missing.get(why) ?? 0) + 1); };
 
@@ -104,7 +111,7 @@ export function decompile(project, { header = '', native = new Set() } = {}) {
     const objects = (project.objects ?? []).map((o) => ({ id: objectName(o.name, '오브젝트'), was: o, scripts: parsed(o.script) }));
     const byId = new Map(objects.map((o) => [text(o.was.id), o]));
     const scenes = (project.scenes ?? []).map((s) => ({ id: text(s.id), name: sceneName(s.name) }));
-    const sceneById = new Map(scenes.map((s) => [s.id, s.name]));
+    const sceneById = new Map(scenes.map((s) => [s.id, s.name])), sceneIds = scenes.map((s) => [s.name, s.id]);
     const messages = new Map((project.messages ?? []).map((m) => [text(m.id), messageName(m.name)]));
     const tables = new Map((project.tables ?? []).map((t) => [text(t.id), { name: tableName(t.name), was: t }]));
     const variables = [], variable = new Map();
@@ -140,6 +147,7 @@ export function decompile(project, { header = '', native = new Set() } = {}) {
         }
         const says = parts.filter((p) => typeof p === 'string' && p);
         const one = { id: text(f.id), was: f, head, value: head.type === 'function_create_value', parts, code: functionName(says.join(' '), '함수'), params: new Map(), locals: new Map(), body: head.statements?.[0] ?? [] };
+        if (rough && !wellFormed([head])) { one.kept = true; one.body = []; one.value = false; lost('적을 수 없어 원본 그대로 두는 함수'); }
         functions.push(one);
         funcs.set(one.id, one);
     }
@@ -185,16 +193,30 @@ export function decompile(project, { header = '', native = new Set() } = {}) {
     function yes(b, cx) { const e = expr(b, cx); return e.c ? e : atom(`bool(${e.s})`, { c: true }); }
     /** a value in a place of a block */
     function expr(b, cx) {
+        if (rough && !b?.type) throw new Gone('빈 자리');
+        if (isRough(b) || (rough && SHAPES[b.type] && !/^[vb]$/.test(SHAPES[b.type].kind) && !/^(number|text|angle|color|text_color|True|False)$/.test(b.type))) return rawValue(b, cx);
         if (b === null || b === undefined) return number(0);
         if (typeof b !== 'object') return typeof b === 'boolean' ? atom(String(b), { c: true }) : lit(b);
         try { return known(b, cx); } catch (e) {
             if (!(e instanceof Gone)) throw e;
+            if (rough) return rawValue(b, cx);
             lost(e.message);
             return SHAPES[b.type]?.kind === 'b' ? atom('false', { c: true }) : number(0);
         }
     }
+    /** raw('type', …): the block with just what is in its places */
+    function rawParts(b, cx) {
+        return (b.params ?? []).map((p) => (p === null || p === undefined ? 'null' : typeof p === 'string' ? quoted(p) : typeof p !== 'object' ? (typeof p === 'number' ? quoted(p) : `{ raw: ${p} }`) : !p.type ? `{ raw: ${JSON.stringify(p)} }` : p.type === 'text' && !isRough(p) ? rawValue(p, cx).s : expr(p, cx).s));
+    }
+    const rawValue = (b, cx) => atom(`raw(${[quoted(b.type), ...rawParts(b, cx)].join(', ')})`);
     function known(b, cx) {
         const p = b.params ?? [], t = b.type;
+        if (rough) switch (t) {
+            case 'number': if (numeral(p[0])) return number(Number(p[0])); return rawValue(b, cx);
+            case 'text': return atom(quoted(p[0]), { t: true, k: text(p[0]) });
+            case 'angle': return numeral(p[0]) ? number(Number(p[0])) : rawValue(b, cx);
+            case 'color': case 'text_color': return rawValue(b, cx);
+        }
         switch (t) {
             case 'number': case 'text': case 'angle': case 'color': case 'text_color': return lit(p[0] ?? '');
             case 'True': return atom('true', { c: true });
@@ -210,7 +232,7 @@ export function decompile(project, { header = '', native = new Set() } = {}) {
                     // (the compiler works it out as JavaScript does; Entry counts with decimal numbers: 0.1 + 0.2 is 0.3)
                     const js = op[2](a.k, c.k), entry = op[3](a.k, c.k);
                     if (!Number.isFinite(js)) break;
-                    if (!Object.is(js, entry)) return number(entry);
+                    if (!Object.is(js, entry)) { if (rough) break; return number(entry); }
                     return { s: `${wrap(a, op[1])} ${op[0]} ${wrap(c, op[1] + 1)}`, p: op[1], k: js };
                 }
                 if (op[0] === '-' && a.s === '0') return { s: `-${wrap(c, P.unary + 1)}`, p: P.unary };
@@ -226,6 +248,7 @@ export function decompile(project, { header = '', native = new Set() } = {}) {
             case 'boolean_basic_operator': {
                 const op = COMPARE[p[1]];
                 if (!op) break;
+                if (rough) { const a = expr(p[0], cx), c = expr(p[2], cx); return { s: `${wrap(a, op[1])} ${op[0]} ${wrap(c, op[1] + 1)}`, p: op[1], c: true }; }
                 const [x, y] = [p[0], p[2]], is = (q) => (q?.type === 'True' ? true : q?.type === 'False' ? false : null);
                 // (is it raining) = (false)
                 if (/EQUAL$/.test(p[1]) && !/_OR_/.test(p[1])) for (const [q, other] of [[x, y], [y, x]]) if (is(q) !== null && is(other) === null) {
@@ -238,9 +261,9 @@ export function decompile(project, { header = '', native = new Set() } = {}) {
             case 'boolean_and_or': {
                 const and = p[1] === 'AND';
                 if (!and && p[1] !== 'OR') break;
-                if (acts(p[2])) break;              // (Entry always looks at both sides)
+                if (!rough && acts(p[2])) break;              // (Entry always looks at both sides)
                 const own = and ? P.and : P.or, a = yes(p[0], cx), c = yes(p[2], cx);
-                return { s: `${wrap(a, own)} ${and ? '&&' : '||'} ${wrap(c, own)}`, p: own, c: true };
+                return { s: `${wrap(a, own)} ${and ? '&&' : '||'} ${wrap(c, own + (rough ? 1 : 0))}`, p: own, c: true };
             }
             case 'boolean_not': return not(yes(p[1], cx));
             case 'value_of_index_from_list': return atom(`${listOf(p[1])}[${expr(p[3], cx).s}]`);
@@ -256,9 +279,21 @@ export function decompile(project, { header = '', native = new Set() } = {}) {
         const e = named(b, cx);
         return atom(e.s, { t: TEXTS.has(e.name), c: SHAPES[t]?.kind === 'b' });
     }
-    const not = (e) => (e.s === 'true' || e.s === 'false' ? atom(String(e.s === 'false'), { c: true }) : { s: `!${wrap(e, P.unary)}`, p: P.unary, c: true });
+    const not = (e) => (!rough && (e.s === 'true' ||  e.s === 'false') ? atom(String(e.s === 'false'), { c: true }) : { s: `!${wrap(e, P.unary)}`, p: P.unary, c: true });
     /** texts put together: `점수 ${n}점` */
     function join(b, cx) {
+        if (rough) {
+            // (joined from the left, as the code is read: what is joined on its own further right is a text in the text)
+            const parts = [];
+            let x = b;
+            for (; x?.type === 'combine_something' && !isRough(x); x = x.params?.[1]) parts.unshift(x.params?.[3]);
+            parts.unshift(x);
+            const all = parts.map((y) => ({ ...expr(y, cx), words: y?.type === 'text' && !isRough(y) ? text(y.params?.[0]) : null }));
+            const inner = (s) => quoted(s).slice(1, -1).replace(/\\'/g, "'").replace(/`/g, '\\`').replace(/\$\{/g, '\\${');
+            if (all.length === 2 && all[0].words === '' && all[1].words === null) return atom(`\`\${${all[1].s}}\``, { t: true });
+            if (!all.some((e) => e.words)) return atom(`str(${all.map((e) => e.s).join(', ')})`, { t: true });
+            return atom('`' + all.map((e, i) => (e.words && !all[i - 1]?.words ? inner(e.words) : `\${${e.s}}`)).join('') + '`', { t: true });
+        }
         const parts = [];
         (function go(x) { if (x?.type === 'combine_something') { go(x.params?.[1]); go(x.params?.[3]); } else parts.push(x); })(b);
         const all = parts.map((x) => expr(x, cx)), fixed = (e) => e.k !== undefined;
@@ -281,6 +316,7 @@ export function decompile(project, { header = '', native = new Set() } = {}) {
     function said(kind, v, b, cx) {
         switch (kind) {
             case 'value': {
+                if (rough) return expr(v, cx).s;
                 // (a picture or a sound may stand there by its id, written as a text: ids are made anew, names stay)
                 const all = b.type === 'change_to_some_shape' ? 'pictures' : /^sound_|^play_bgm$/.test(b.type) ? 'sounds' : null;
                 const id = !all ? '' : typeof v === 'string' ? v : v?.type === 'text' ? text(v.params?.[0]) : '';
@@ -288,7 +324,7 @@ export function decompile(project, { header = '', native = new Set() } = {}) {
                 return name === undefined ? expr(v, cx).s : quoted(name);
             }
             case 'c': return yes(v, cx).s;
-            case 'colour': return v?.type === 'color' ? quoted(v.params?.[0]) : null;
+            case 'colour': return v?.type === 'color' && !isRough(v) && !(rough && !text(v.params?.[0])) ? quoted(v.params?.[0]) : null;
             case 'var': return varOf(v);
             case 'list': return listOf(v);
             case 'key': { const k = keyName(v); return k === null ? null : quoted(k); }
@@ -350,8 +386,9 @@ export function decompile(project, { header = '', native = new Set() } = {}) {
             const b = list[i], note = memos(b), counted = counting(b, list[i + 1], cx);
             if (counted) { note.push(...memos(list[++i])); out.push({ ...counted, note }); continue; }
             let made;
-            try { made = statement(b, cx, list, i); } catch (e) {
+            try { made = isRough(b) ? [rawLines(b, cx)] : statement(b, cx, list, i); } catch (e) {
                 if (!(e instanceof Gone)) throw e;
+                if (rough) { out.push({ ...rawLines(b, cx), note }); continue; }
                 lost(e.message);
                 made = [{ s: '', note: [`(옮기지 못한 블록: ${e.message})`] }];
             }
@@ -360,10 +397,17 @@ export function decompile(project, { header = '', native = new Set() } = {}) {
         }
         return out;
     }
+    /** the same for a command, with the blocks inside it */
+    function rawLines(b, cx) {
+        const head = [quoted(b.type), ...rawParts(b, cx)], inside = (b.statements ?? []).filter((s, i, all) => s?.length || all.slice(i + 1).some((x) => x?.length) || (LOOPS.has(b.type) || /^_if$|^if_else$/.test(b.type)));
+        if (!inside.length) return { s: `raw(${head.join(', ')});` };
+        return { raw: inside.map((s) => lines(s, { ...cx, loop: 'raw' })), head: `raw(${head.join(', ')}` };
+    }
     /** let i = 1; while (i <= n) { …; i += 1 } without a frame between the rounds: for (…; …; …) */
     function counting(b, loop, cx) {
         if (!/^set_(func_)?variable$/.test(b.type) || loop?.type !== 'repeat_while_true' || text(loop.params?.[1]) !== 'while') return null;
         const body = loop.statements?.[0] ?? [], id = text(b.params?.[0]), step = body.at(-2);
+        if (rough && (isRough(b) || isRough(loop) || isRough(step))) return null;
         if (!isTrick(body.at(-1)) || jumps(body).length !== 1 || !step || step.comment || body.at(-1).comment || !mentions([loop.params[0]], id)) return null;
         if (!/^(set_(func_)?variable|change_variable)$/.test(step.type) || text(step.params?.[0]) !== id || mentions([b.params?.[1]].filter((x) => x && typeof x === 'object'), id)) return null;
         const inner = { ...cx, loop: 'here' };
@@ -382,6 +426,7 @@ export function decompile(project, { header = '', native = new Set() } = {}) {
     };
     function statement(b, cx, list, at) {
         const p = b.params ?? [], t = b.type, inside = b.statements ?? [];
+        if (rough && ((/^(_if|if_else)$/.test(t) && inside.some((s) => !s?.length)) || (t === 'if_else' && inside.length < 2))) return [rawLines(b, cx)];
         switch (t) {
             case '_if': {
                 if (p[0]?.type === 'False' && !(inside[0] ?? []).length) return [];         // (what keeps an empty function from taking a frame)
@@ -394,11 +439,11 @@ export function decompile(project, { header = '', native = new Set() } = {}) {
                 return [{ head: 'while (true)', body: round(body, cx) }];
             }
             case 'repeat_basic': return [{ head: `for (const _ of rep(${expr(p[0], cx).s}))`, body: round(inside[0] ?? [], cx) }];
-            case 'repeat_while_true': { const c = yes(p[0], cx); return [{ head: `while (${(text(p[1]) === 'until' ? not(c) : c).s})`, body: round(inside[0] ?? [], cx) }]; }
-            case 'stop_repeat': return [{ s: cx.loop ? 'break;' : "block('stop_repeat');" }];
-            case 'continue_repeat': return !cx.loop ? [{ s: "block('continue_repeat');" }] : cx.loop === 'itself' ? [{ s: 'continue;' }] : [NEXT(), { s: 'continue;' }];
+            case 'repeat_while_true': { const c = yes(p[0], cx); return [{ head: `while (${(text(p[1]) !== 'until' ? c : rough ? atom(`until(${c.s})`) : not(c)).s})`, body: round(inside[0] ?? [], cx) }]; }
+            case 'stop_repeat': if (rough && (cx.loop === 'raw' || (p[0] !== null && p[0] !== undefined))) return [rawLines(b, cx)]; return [{ s: cx.loop ? 'break;' : "block('stop_repeat');" }];
+            case 'continue_repeat': return !cx.loop || cx.loop === 'raw' ? [{ s: "block('continue_repeat');" }] : cx.loop === 'itself' ? [{ s: 'continue;' }] : [NEXT(), { s: 'continue;' }];
             case 'wait_until_true': {
-                if (isTrick(b)) { if (cx.loop) return [{ s: 'continue;' }]; throw new Gone('반복 밖의 "이번 반복 건너뛰기" 조건'); }
+                if (isTrick(b)) { if (rough && cx.loop !== 'here') return [rawTrick(b, cx)]; if (cx.loop) return [{ s: 'continue;' }]; throw new Gone('반복 밖의 "이번 반복 건너뛰기" 조건'); }
                 return [{ s: `waitUntil(${yes(p[0], cx).s});` }];
             }
             case 'wait_second': {
@@ -429,6 +474,7 @@ export function decompile(project, { header = '', native = new Set() } = {}) {
         if (SHAPES[t] && SHAPES[t].kind !== 'c') throw new Gone(`명령이 아닌 블록 ${t}`);
         return [{ s: named(b, cx).s + ';' }];
     }
+    const rawTrick = (b) => ({ s: `raw('wait_until_true', raw('boolean_not', null, raw(${quoted(b.params[0].params[1].type)}))${b.params.length > 1 ? '' : ''});` });
     /** an empty branch takes a frame in Entry */
     const branch = (list, cx) => ((list ?? []).length ? lines(list, cx) : [cx.loop === 'itself' ? { s: 'waitSec(0);' } : NEXT()]);
     /** the body of a loop that is not for (;;): a frame passes at the end of a round, unless the trick stands there */
@@ -447,17 +493,22 @@ export function decompile(project, { header = '', native = new Set() } = {}) {
         for (const s of list) {
             for (const n of s.note ?? []) out.push(`${pad}// ${n}`.trimEnd());
             if (s.head === undefined) { if (s.s) out.push(pad + s.s); continue; }
+            if (s.raw) {
+                s.raw.forEach((body, i) => { out.push(`${pad}${i ? '}' : s.head}, function () {`); print(body, ind + 1); });
+                out.push(`${pad}});`);
+                continue;
+            }
             put1(s, pad, ind, headOf(s));
         }
     }
     function put1(s, pad, ind, start) {
-        const short = !s.other && s.body.length <= 2 && s.body.every(simple) ? `${start} { ${s.body.map((x) => x.s).join(' ')} }` : null;
+        const short = !s.other && !s.raw && s.body.length <= 2 && s.body.every(simple) ? `${start} { ${s.body.map((x) => x.s).join(' ')} }` : null;
         if (short && s.body.length && pad.length + short.length <= (s.body.length === 1 ? 130 : 100)) { out.push(pad + short); return; }
         out.push(`${pad}${start} {`);
         print(s.body, ind + 1);
         if (!s.other) { out.push(`${pad}}`); return; }
         const [only] = s.other;
-        if (s.other.length === 1 && typeof only.head === 'string' && only.head.startsWith('if (') && !only.note?.length) { put1(only, pad, ind, `${pad.length ? '' : ''}} else ${only.head}`); return; }
+        if (s.other.length === 1 && !only.raw && typeof only.head === 'string' && only.head.startsWith('if (') && !only.note?.length) { put1(only, pad, ind, `${pad.length ? '' : ''}} else ${only.head}`); return; }
         out.push(`${pad}} else {`);
         print(s.other, ind + 1);
         out.push(`${pad}}`);
@@ -486,7 +537,7 @@ export function decompile(project, { header = '', native = new Set() } = {}) {
     for (const f of functions) {
         const cx = { fn: f, loop: null };
         // (in Entry a function without a block takes a frame)
-        const body = f.body.length ? lines(f.body, cx) : [{ s: 'nextFrame();' }], ret = f.value ? [{ s: `return ${expr(f.head.params?.[3], cx).s};` }] : [];
+        const body = f.body.length ? lines(f.body, cx) : [{ s: !rough ? 'nextFrame();' : 'raw();' }], ret = f.value ? [{ s: `return ${rough && !f.head.params?.[3]?.type ? 'raw()' : expr(f.head.params[3], cx).s};` }] : [];
         // a local is declared where it is first set, when that is not inside an if or a loop; else at the top
         const top = [];
         for (const v of f.locals.values()) {
@@ -509,31 +560,36 @@ export function decompile(project, { header = '', native = new Set() } = {}) {
     }
 
     const scripts = [], detached = { blocks: 0, pieces: 0 };
+    const isCommand = (b) => (SHAPES[b.type] ? !/^[vb]$/.test(SHAPES[b.type].kind) : b.type.startsWith('func_') ? !funcs.get(b.type.slice(5))?.value : !/^(number|text|angle|color|text_color|True|False|get_|stringParam_|booleanParam_)/.test(b.type));
     for (const o of objects) {
         let titled = false;
         for (const thread of o.scripts) {
             const hat = thread?.[0];
-            if (!hat?.type) continue;
+            if (rough && thread?.length && !(wellFormed(thread))) lost('적을 수 없어 원본 그대로 두는 코드 묶음');
+            if (!hat?.type || (rough && hat.type !== 'comment' && silent(thread))) continue;
             const title = () => { if (!titled) out.push('', `// ════════ ${text(o.was.name).replace(/\s+/g, ' ')} ════════`); titled = true; };
             if (hat.type === 'comment') { const says = text(hat.value ?? hat.comment?.value ?? hat.params?.[0]).trim(); if (says) { title(); out.push('', ...says.split(/\r?\n/).map((l) => `// ${l}`.trimEnd())); } continue; }
-            if (SHAPES[hat.type]?.kind !== 'h') { if (/^when_|_clicked$/.test(hat.type) && !SHAPES[hat.type]) lost(`이 키트에 없는 시작 블록 ${hat.type}`); else { detached.pieces++; detached.blocks += size(thread); } continue; }
-            if (thread.length < 2) continue;
+            const alone = rough && !isHat(hat.type);
+            if (SHAPES[hat.type]?.kind !== 'h' && !rough) { if (/^when_|_clicked$/.test(hat.type) && !SHAPES[hat.type]) lost(`이 키트에 없는 시작 블록 ${hat.type}`); else { detached.pieces++; detached.blocks += size(thread); } continue; }
+            if (thread.length < 2 && !rough) continue;
             let event = EVENTS[hat.type];
             const first = scenes.length > 1 && text(o.was.scene) === scenes[0]?.id;
             // (in the kit the first scene's on('scene') runs at the start too, unless the object has an on('start'))
             if (event === 'scene' && (first || scenes.length < 2) && !o.scripts.some((t) => t?.[0]?.type === 'when_run_button_click' && t.length > 1)) event = 'block:when_scene_start';
-            if (hat.type === 'when_some_key_pressed') { const k = keyName(hat.params?.[1]); if (k === null) { lost('엔트리에 없는 키로 시작하는 코드'); continue; } event = `key:${k}`; }
-            if (hat.type === 'when_message_cast') { const m = messages.get(text(hat.params?.[1])); if (m === undefined) { lost('지워진 신호를 받는 코드'); continue; } event = `msg:${m}`; }
+            const plainHat = () => `raw:${hat.type}${hat.params?.some((p) => p !== null && p !== undefined) ? ':' + JSON.stringify(hat.params) : ''}`;
+            if (alone) { event = 'detached'; detached.pieces++; detached.blocks += size(thread); } else if (rough && (isRough(hat) || !SHAPES[hat.type] || (hat.type === 'when_some_key_pressed' && keyName(hat.params?.[1]) === null) || (hat.type === 'when_message_cast' && !messages.has(text(hat.params?.[1]))))) event = plainHat();
+            else if (hat.type === 'when_some_key_pressed') { const k = keyName(hat.params?.[1]); if (k === null) { lost('엔트리에 없는 키로 시작하는 코드'); continue; } event = `key:${k}`; }
+            else if (hat.type === 'when_message_cast') { const m = messages.get(text(hat.params?.[1])); if (m === undefined) { lost('지워진 신호를 받는 코드'); continue; } event = `msg:${m}`; }
             event ??= `block:${hat.type}`;
             title();
             out.push('');
-            for (const n of memos(hat)) out.push(`// ${n}`.trimEnd());
-            const from = line(), body = lines(thread.slice(1), { fn: null, loop: null, object: o });
+            if (!alone) for (const n of memos(hat)) out.push(`// ${n}`.trimEnd());
+            const from = line(), body = alone && !isCommand(hat) && thread.length === 1 ? [{ s: `${expr(hat, { fn: null, loop: null, object: o }).s};`, note: memos(hat) }] : lines(thread.slice(alone ? 0 : 1), { fn: null, loop: null, object: o });
             out.push(`on(${quoted(event)}, ${quoted(o.id)}, function () {`);
             print(body, 1);
             out.push('});');
             scripts.push({ object: o.id, event, line: from, end: line() - 1, blocks: size(thread), note: memos(hat) });
         }
     }
-    return { source: out.join('\n') + '\n', names, objects, scenes: scenes.map((s) => s.name), sceneOf: (o) => sceneById.get(text(o.was.scene)) ?? scenes[0]?.name, tables: [...tables.values()], variables, data, functions, scripts, messages, missing, detached };
+    return { source: out.join('\n') + '\n', names, sceneIds, objects, scenes: scenes.map((s) => s.name), sceneOf: (o) => sceneById.get(text(o.was.scene)) ?? scenes[0]?.name, tables: [...tables.values()], variables, data, functions, scripts, messages, missing, detached };
 }

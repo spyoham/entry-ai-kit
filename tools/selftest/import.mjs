@@ -1,5 +1,5 @@
-// Works that were made elsewhere (tools/import.mjs): what is written out for them, built again, does the same as the work itself,
-// frame by frame. The kit's own works, and one that is made here of whatever is awkward. Part of the Entry AI kit. Made by spyoham.
+// Works that were made elsewhere (tools/import.mjs): what is written out for them, built again, is the same file block by block, does
+// the same as the work itself frame by frame, and a change in the code changes just that place. The kit's own works, and one that is made here of whatever is awkward. Part of the Entry AI kit. Made by spyoham.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,6 +10,7 @@ import { loadEnt, Run } from '../check.mjs';
 import { readEnt } from '../runner/ent.js';
 import { writeWork, pairsOf } from '../import.mjs';
 import { sameRun } from '../same.mjs';
+import { firstDifference } from '../exact.mjs';
 
 // ---- blocks by hand
 let ids = 0;
@@ -80,14 +81,45 @@ function awkward() {
 /** what a variable is besides its value in the work */
 const kind = (v) => JSON.stringify([v.name, v.variableType, !!v.visible, ...(v.visible ? [v.x, v.y] : []), !!v.isCloud, !!v.isRealTime, ...(v.variableType === 'slide' ? [v.minValue, v.maxValue] : [])]);
 
+/** where two works differ: ['objects.0.name', …] */
+function places(a, b, at = '', out = []) {
+    if (a === b) return out;
+    if (typeof a === 'string' && typeof b === 'string' && /^\[/.test(a) && /^\[/.test(b)) return places(JSON.parse(a), JSON.parse(b), at, out);
+    if (a && b && typeof a === 'object' && typeof b === 'object') { for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) places(a[k], b[k], at ? `${at}.${k}` : k, out); return out; }
+    return out.push(at), out;
+}
+/** the work in dir, changed in one way after the other: what else becomes different? */
+async function changes(dir, project, out) {
+    const main = fs.readFileSync(path.join(dir, 'main.js'), 'utf8'), work = fs.readFileSync(path.join(dir, 'work.mjs'), 'utf8'), wrong = [];
+    const tries = [
+        ['숫자 하나', main.replace('waitSec(0.6)', 'waitSec(1)'), work, 1, /^objects\.0\.script\.\d+\.\d+\.params\.0\.params\.0$/],
+        ['함수의 숫자', main.replace('moveX(3)', 'moveX(8)'), work, 1, /^functions\.2\.content\.0\.0\.statements\.0\.0\.params\.0\.params\.0$/],
+        ['메모', main.replace('처음에', '맨 처음에'), work, 1, /comment\.value$/],
+        ['새 함수와 변수와 스크립트', main + "\nlet 새값 = 0;\nfunction 새함수(a) { if (a > 3) { return 1; } return 0; }\non('start', 'for', function () { 새값 = 새함수(5); });\n", work, 3, /^(variables\.\d+|functions\.8|objects\.2\.script\.\d+)$/],
+        ['작품 이름', main, work.replace("name: '까다로운 것'", "name: '고친 것'"), 1, /^name$/],
+    ];
+    for (const [what, code, about, n, where] of tries) {
+        if (code === main && about === work) { wrong.push(`${what}: 고칠 곳을 찾지 못함`); continue; }
+        fs.writeFileSync(path.join(dir, 'main.js'), code);
+        fs.writeFileSync(path.join(dir, 'work.mjs'), about);
+        const b = await buildWork(dir, { out }), at = places(project, await loadEnt(out));
+        if (at.length !== n || !at.every((x) => where.test(x))) wrong.push(`${what}: ${at.length}곳이 바뀜 ${at.slice(0, 4).join(' ')}`);
+        if (what === '새 함수와 변수와 스크립트') { const run = new Run(await loadEnt(out), { seed: 1, names: b.names }); run.frames(5); if (run.get('새값') !== 1 || run.object('for').y !== 90) wrong.push(`${what}: 돌지 않음 ${run.get('새값')}`); }
+    }
+    fs.writeFileSync(path.join(dir, 'main.js'), main);
+    fs.writeFileSync(path.join(dir, 'work.mjs'), work);
+    return wrong;
+}
+
 export async function checkImport() {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'entry-ai-kit-import-')), wrong = [], odd = [];
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'entry-ai-kit-import-')), wrong = [], odd = [], edits = [];
     let frames = 0;
     try {
         for (const id of ['hop', 'planet', 'stars']) {
             const b = await buildWork(path.join(ROOT, 'works', id), { out: path.join(dir, `${id}-1.ent`) });
             const { project, files } = await readEnt(new Uint8Array(fs.readFileSync(b.file)), (x) => new Uint8Array(zlib.gunzipSync(x)));
-            const { d, built } = await writeWork(project, files, path.join(dir, id), { out: path.join(dir, `${id}-2.ent`) });
+            const { d, built, differs } = await writeWork(project, files, path.join(dir, id), { out: path.join(dir, `${id}-2.ent`) });
+            if (differs) wrong.push(`works/${id}: 파일이 다름 ${differs}`);
             const r = sameRun(project, await loadEnt(built.file), { ...pairsOf(d, built), patience: 700, plays: 3 });
             frames += r.frames;
             if (r.differs) wrong.push(`works/${id}: ${r.differs.frame}프레임째 ${r.differs.what}: ${r.differs.was} → ${r.differs.now}`);
@@ -97,16 +129,19 @@ export async function checkImport() {
         alone.frames(120);
         const said = alone.list('LOG');
         if (said.length < 45 || alone.errors.length) odd.push(`시험 작품이 제대로 돌지 않음: ${said.length}개 적음, ${alone.errors[0] ?? ''}`);
-        const { d, built, notes } = await writeWork(project, new Map(), path.join(dir, 'odd'), { out: path.join(dir, 'odd.ent') });
+        const { d, built, notes, differs } = await writeWork(project, new Map(), path.join(dir, 'odd'), { out: path.join(dir, 'odd.ent') });
         const r = sameRun(project, await loadEnt(built.file), { ...pairsOf(d, built), patience: 900, plays: 4 });
         if (r.differs) odd.push(`${r.differs.frame}프레임째 ${r.differs.what}: ${r.differs.was} → ${r.differs.now}`);
         const now = new Map(built.project.variables.map((v) => [built.names[v.id] ?? v.name, v]));
         for (const v of d.variables) if (now.has(v.code) && kind(now.get(v.code)) !== kind(v.raw)) odd.push(`변수 ${v.code}: ${kind(v.raw)} → ${kind(now.get(v.code))}`);
-        if (built.project.scenes.map((s) => s.name).join() !== '장면 1,장면 1 (2)' || built.project.speed !== 30) odd.push('장면 이름이나 속도가 다름');
+        if (differs) odd.push(`파일이 다름 ${differs}`);
+        const again = firstDifference(project, await loadEnt(built.file));
+        if (again) odd.push(`저장한 파일이 다름 ${again}`);
         if (!/^ *\/\/ 처음에\n *\/\/ 하는 일/m.test(d.source)) odd.push('메모가 옮겨지지 않음');
-        if (!notes.some((n) => /이어지지 않아/.test(n)) || !notes.some((n) => /지워진/.test(n))) odd.push(`알려야 할 것: ${notes.join(' | ')}`);
+        if (!notes.some((n) => /이어지지 않아/.test(n)) || !/raw\('get_variable', 'gone'/.test(d.source)) odd.push(`알려야 할 것: ${notes.join(' | ')}`);
+        edits.push(...await changes(path.join(dir, 'odd'), project, path.join(dir, 'odd-2.ent')));
         if (process.env.SHOW_IMPORT) console.log(d.source, notes, said.join(' | '));
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
     const say = (l) => l.map((x) => '\n     ' + x).join('');
-    return [[`가져온 작품을 다시 만들면 원본과 똑같이 돎 (키트의 작품 3개, ${frames}프레임)`, say(wrong)], ['엔트리에서만 되는 것이 많은 작품도 그대로 옮김', say(odd)]];
+    return [[`가져온 작품을 다시 만들면 원본과 똑같이 돎 (키트의 작품 3개, ${frames}프레임)`, say(wrong)], ['엔트리에서만 되는 것이 많은 작품도 그대로 옮김', say(odd)], ['가져온 작품에서 고친 곳만 바뀌고 나머지 블록은 원본 그대로임', say(edits)]];
 }

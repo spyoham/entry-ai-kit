@@ -23,6 +23,7 @@ import { SHAPES } from './blocks.mjs';
 import { imageSize, MIME } from './images.mjs';
 import { sizesOf, nearLimit } from './size.mjs';
 import { checkCredit, ROOT } from './credit.mjs';
+import { Original } from './exact.mjs';
 
 const LIST_MAX = 5000;      // Entry keeps no more items in a list
 
@@ -76,7 +77,8 @@ let before = Promise.resolve();
  */
 export function buildWork(arg, options) { const mine = before.then(() => build(arg, options)); before = mine.catch(() => {}); return mine; }
 
-async function build(arg, { out } = {}) {
+/** original: what a work is being brought in from (tools/import.mjs); codeOnly: give back what the code becomes and write nothing */
+async function build(arg, { out, original = null, codeOnly = false } = {}) {
     const dir = workDir(arg);
     const id = path.basename(dir);
     let mod;
@@ -88,6 +90,9 @@ async function build(arg, { out } = {}) {
     // (objects: lists in the list are fine: slider(...) gives several)
     const work = mod.default && Array.isArray(mod.default.objects) ? { ...mod.default, objects: mod.default.objects.flat(Infinity) } : mod.default;
     if (!work || !Array.isArray(work.objects) || !work.objects.length) throw new BuildError('work.mjs: export default { name, sources, objects: [...] } 가 필요합니다');
+    if (work.original && !original) { try { original = await Original.load(dir, work.original); } catch (e) { throw new BuildError(e.message); } }
+    if (original) work.asIs = true;
+    const keep = original?.ids;
     // (hud, ambient … that say no scene: the one after the title; a hud: see whereItCounts)
     const loose = work.objects.filter((o) => o?.play && o.scene === null);
     for (const o of loose) o.scene = work.scenes?.[1] ?? null;
@@ -162,8 +167,11 @@ async function build(arg, { out } = {}) {
         extra = extrasFor(found, work, { ...data, ...consts });
         // (the box of talk: narrower when it has faces, see talkScene in extras.mjs)
         if (!work.asIs) text = breakTexts(text, found, Object.fromEntries(mine.filter((o) => o?.kind === 'textBox' && o.entity.lineBreak).map((o) => [o.id, [o.entity.width, o.entity.height, o.entity.fontSize]])), [Object.keys(work.people ?? {}).length ? 340 : 424, 58, 16]);
+        const had = original ? new Map(work.objects.filter((o) => o && Object.hasOwn(keep.objects, o.id)).map((o) => [o, [...o.sounds]])) : new Map(), heard = new Set([...had.values()].flat().map((s) => s.name));
         asides.push(...extra.asides, ...giveSounds(found, work.objects, { ready: readySound, names: readyNames(), data: { ...data, ...consts } }));
-        turnSideways(found, work.objects);
+        // (a sound that an object of the file plays although another one has it: so it was made)
+        for (const [o, sounds] of had) o.sounds = [...sounds, ...o.sounds.filter((s) => !sounds.includes(s) && !heard.has(s.name))];
+        if (!original) turnSideways(found, work.objects);
         const scene1 = (work.scenes ?? ['장면 1'])[0], twice = [...new Map(found.frames.map((n) => [n.loc.start.line, n])).values()];
         if (!work.asIs) put('behind', [...backgroundsBehind(work.objects, found, scene1), ...platesBehind(work.objects, found, scene1)]);
         if (!work.asIs) { centred(mine, found); inWater(mine, scene1); }
@@ -187,7 +195,7 @@ async function build(arg, { out } = {}) {
 
     // ---- scenes and objects
     const sceneNames = work.scenes ?? ['장면 1'];
-    const scenes = sceneNames.map((name, i) => ({ id: 'sc' + String(i + 1).padStart(2, '0'), name }));
+    const scenes = sceneNames.map((name, i) => ({ id: keep?.scenes[name] ?? 'sc' + String(i + 1).padStart(2, '0'), name }));
     const sceneOf = Object.fromEntries(scenes.map((s) => [s.name, s.id]));
     const ids = work.objects.map((o) => o?.id);
     for (const o of work.objects) {
@@ -218,14 +226,14 @@ async function build(arg, { out } = {}) {
     const lists = Object.keys(data).filter((n) => !new RegExp(`^\\s*(let|const)\\b[^;]*\\b${n}\\s*=`, 'm').test(expanded) && new RegExp(`\\b${n}\\b`).test(expanded));
     if (lists.length) append('data', 1, lists.map((n) => `let ${n} = [];`).join(' '));
     let seq = 0;
-    const newId = (c) => c + (++seq).toString(36).padStart(3, '0'), pictureIds = {}, soundIds = {};
-    for (const o of work.objects) { pictureIds[o.id] = o.pictures.map(() => newId('p')); soundIds[o.id] = o.sounds.map(() => newId('s')); }
-    const tables = makeTables(work.tables, dir, (m) => { throw new BuildError(m); });
+    const newId = (c) => { const id = c + (++seq).toString(36).padStart(3, '0'); return original?.used.has(id) ? newId(c) : id; }, pictureIds = {}, soundIds = {};
+    for (const o of work.objects) { pictureIds[o.id] = o.pictures.map((p) => keep?.pictures[o.id]?.[p.name] ?? newId('p')); soundIds[o.id] = o.sounds.map((s) => keep?.sounds[o.id]?.[s.name] ?? newId('s')); }
+    const tables = makeTables(work.tables, dir, (m) => { throw new BuildError(m); }, keep?.tables);
     const able = pressable(seenIn.ast), bareText = (o) => o.kind === 'textBox' && o.entity.bgColor === 'transparent' && !extra.objects.includes(o) && !buttonUnder(o, work.objects, able, sceneNames[0]);
     const info = Object.fromEntries(work.objects.map((o) => [o.id, { kind: o.kind, text: o.text, clear: bareText(o), scene: o.scene ?? sceneNames[0], first: (o.scene ?? sceneNames[0]) === sceneNames[0], pictures: o.pictures.map((p) => p.name), sounds: o.sounds.map((s) => s.name), soundIds: Object.fromEntries(o.sounds.map((s, i) => [s.name, soundIds[o.id][i]])) }]));
     let prog;
     try {
-        prog = compileProgram([expanded], { inner: attached, asIs: !!work.asIs, opener: extra.opener, through: extra.through, speed: work.speed ?? 60, blankLists: Object.keys(data).filter((l) => data[l].includes('')), data: { ...data, ...consts }, loose: [...Object.keys(work.range ?? {}), ...(work.shared ?? []), ...(work.realtime ?? [])], consts, objects: ids, scenes: sceneOf, info, tables: tables.known, names: work.names, nameArgs: { ...(models?.nameArgs ?? NO_MODELS), turnTo: { index: 0, names: viewed, what: 'views(...) 그림을 가진 오브젝트' } }, nameOf: (o) => work.objects.find((x) => x.id === o)?.name ?? o, ...(work.options ?? {}) });
+        prog = compileProgram([expanded], { inner: attached, asIs: !!work.asIs, original, opener: extra.opener, through: extra.through, speed: work.speed ?? 60, blankLists: Object.keys(data).filter((l) => data[l].includes('')), data: { ...data, ...consts }, loose: [...Object.keys(work.range ?? {}), ...(work.shared ?? []), ...(work.realtime ?? [])], consts, objects: ids, scenes: sceneOf, info, tables: tables.known, names: work.names, nameArgs: { ...(models?.nameArgs ?? NO_MODELS), turnTo: { index: 0, names: viewed, what: 'views(...) 그림을 가진 오브젝트' } }, nameOf: (o) => work.objects.find((x) => x.id === o)?.name ?? o, ...(work.options ?? {}) });
     } catch (e) {
         if (!(e instanceof CompileErrors)) throw new BuildError('컴파일: ' + e.message + (process.env.EJS_DEBUG ? '\n' + e.stack : ''));
         const lines = expanded.split('\n');
@@ -234,6 +242,7 @@ async function build(arg, { out } = {}) {
         throw new BuildError(told.join('\n'));
     }
 
+    if (codeOnly) return prog;
     // ---- data put into lists, variables shown on the stage
     for (const w of prog.warnings) warnings.push(`${whereIs(w.line)} ${w.message}`);
     // (one line for all of them: nothing has to be done)
@@ -255,7 +264,7 @@ async function build(arg, { out } = {}) {
     const windows = [];
     for (const [name, at] of Object.entries(work.show ?? {})) {
         if ((name === 'timer' || name === 'answer') && !prog.variables.some((v) => (prog.ownNames[v.id] ?? v.name) === name)) {
-            windows.push({ name: name === 'timer' ? '초시계' : '대답', id: `w${name}`, visible: at.visible ?? true, value: name === 'timer' ? '0' : 0, variableType: name, isCloud: false, isRealTime: false, cloudDate: false, object: null, x: at.x ?? 0, y: -(at.y ?? 0) });
+            windows.push({ name: name === 'timer' ? '초시계' : '대답', id: original?.project.variables?.find((v) => v.variableType === name)?.id ?? `w${name}`, visible: at.visible ?? true, value: name === 'timer' ? '0' : 0, variableType: name, isCloud: false, isRealTime: false, cloudDate: false, object: null, x: at.x ?? 0, y: -(at.y ?? 0) });
             continue;
         }
         const v = variable(name, 'show:');
@@ -302,7 +311,7 @@ async function build(arg, { out } = {}) {
             return { id: soundIds[o.id][n], name: s.name, buf, ext, duration: s.duration ?? ((ext === 'wav' ? wavDuration(buf) : mp3Duration(buf)) || 1) };
         });
         return {
-            id: o.id, name: o.name, objectType: o.kind === 'textBox' ? 'textBox' : 'sprite', rotateMethod: o.rotateMethod, text: o.text,
+            id: keep?.objects[o.id] ?? o.id, name: o.name, objectType: o.kind === 'textBox' ? 'textBox' : 'sprite', rotateMethod: o.rotateMethod, text: o.text,
             scene: o.scene === null ? scenes[0].id : sceneOf[o.scene], pictures, sounds, entity: finer(o), script: prog.objectScripts[o.id] ?? [], lock: o.lock, selected: o.selected,
         };
     });
@@ -312,7 +321,7 @@ async function build(arg, { out } = {}) {
     // blocks that are loaded only when a work asks for them (weather, reading aloud …)
     const types = new Set([...prog.functions.map((f) => f.content), ...objects.map((o) => JSON.stringify(o.script))].flatMap((t) => [...t.matchAll(/"type":"(\w+)"/g)].map((m) => m[1])));
     const groups = [...new Set([...types].map((t) => SHAPES[t]?.group).filter(Boolean))], asked = ['weather', 'festival', 'emergencyActionGuidelines', 'disasterAlert'];
-    const project = packEnt(file, { tables: tables.list, windows, expansionBlocks: groups.filter((g) => asked.includes(g)), aiUtilizeBlocks: groups.filter((g) => !asked.includes(g)), name: work.name ?? id, objects, variables: prog.variables, functions: prog.functions, messages: prog.messages, scenes, speed: work.speed ?? 60 });
+    const project = packEnt(file, { original, tables: tables.list, windows, expansionBlocks: groups.filter((g) => asked.includes(g)), aiUtilizeBlocks: groups.filter((g) => !asked.includes(g)), name: work.name ?? id, objects, variables: prog.variables, functions: prog.functions, messages: prog.messages, scenes, speed: work.speed ?? 60 });
     const blocks = prog.functions.reduce((a, f) => a + f.content.split('"type"').length - 1, 0) + objects.reduce((a, o) => a + JSON.stringify(o.script).split('"type"').length - 1, 0);
     const media = new Map(objects.flatMap((o) => [...o.pictures.map((p) => [p.buf, { kind: 'picture', name: `${o.id}/${p.name}`, bytes: p.buf.length }]), ...o.sounds.map((s) => [s.buf.toString('latin1', 0, 4096) + s.buf.length, { kind: 'sound', name: s.name, bytes: s.buf.length }])])), near = nearLimit(sizesOf(project, [...media.values()]));
     if (near) warnings.push(near);
@@ -325,7 +334,7 @@ async function build(arg, { out } = {}) {
     const watch = work.asIs ? null : toWatch(mine, { ends: extra.ends, scenes: work.scenes, maps: (work.uses ?? []).flatMap((u) => (u.objects ?? []).flat(Infinity).map((o) => o?.id)) });
     // the objects whose own code sets their size: how many pixels of their pictures make one unit of the stage (run.mjs tells when they get too large)
     const drawn = Object.fromEntries(sized.flatMap((o) => { const d = o.pictures[0]?.density; return d > 1 && o.pictures.every((p) => p.density === d) ? [[o.id, d]] : []; }));
-    return { id, dir, file, watch, drawn, own: work.objects.filter((o) => o.kind === 'sprite' && !o.source && !o.ready && o.pictures.some((p) => p.own)).map((o) => o.id), themed: !!look().chosen, names: prog.ownNames, texts: prog.texts, project, stats, warnings, notes, work, lineOf, ifs: prog.ifs, added: extra.objects.map((o) => o.id), ready: work.objects.filter((o) => o.source || o.ready || /_plate$/.test(o.id)).map((o) => o.id), quiet: [...Object.keys(data), ...prog.hidden.filter((n) => /^임시글?\d+(_|$)/.test(n)), ...prog.linesOfHidden.filter(([, l]) => l >= attached).flatMap(([n, , own]) => [n, own]), ...work.objects.flatMap((o) => [...(o.source ?? '').matchAll(/^let ([^\s=;]+)/gm)].map((m) => m[1])), ...prog.passed, ...parts.names, ...grown.names, ...extra.names, ...Object.keys(extra.data), ...Object.keys(data).filter((n) => /^VIEW_/.test(n)), ...Object.keys(models?.data ?? {}), ...(work.uses ?? []).flatMap((u) => [...Object.keys(u.data ?? {}), ...Object.keys(u.consts ?? {})])] };
+    return { id, dir, file, watch, drawn, own: work.objects.filter((o) => o.kind === 'sprite' && !o.source && !o.ready && o.pictures.some((p) => p.own)).map((o) => o.id), themed: !!look().chosen, names: original ? { ...prog.ownNames, $objects: Object.fromEntries(Object.entries(keep.objects).map(([code, id]) => [id, code])) } : prog.ownNames, texts: prog.texts, project, stats, warnings, notes, work, lineOf, ifs: prog.ifs, added: extra.objects.map((o) => o.id), ready: work.objects.filter((o) => o.source || o.ready || /_plate$/.test(o.id)).map((o) => o.id), quiet: [...Object.keys(data), ...prog.hidden.filter((n) => /^임시글?\d+(_|$)/.test(n)), ...prog.linesOfHidden.filter(([, l]) => l >= attached).flatMap(([n, , own]) => [n, own]), ...work.objects.flatMap((o) => [...(o.source ?? '').matchAll(/^let ([^\s=;]+)/gm)].map((m) => m[1])), ...prog.passed, ...parts.names, ...grown.names, ...extra.names, ...Object.keys(extra.data), ...Object.keys(data).filter((n) => /^VIEW_/.test(n)), ...Object.keys(models?.data ?? {}), ...(work.uses ?? []).flatMap((u) => [...Object.keys(u.data ?? {}), ...Object.keys(u.consts ?? {})])] };
 }
 
 /** where an object stands and how large it is, for pictures with more pixels than stage units */

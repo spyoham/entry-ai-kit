@@ -71,6 +71,9 @@ export class Run {
                 deviceType: () => this.samples.told.기기 ?? 'desktop', touchSupported: () => this.samples.told.기기 === 'mobile' || this.samples.told.기기 === 'tablet',
                 fetchJson: (path, query) => this.samples.fetch(path, query), translate: (from, text, to) => this.samples.translate(from, text, to), detectLanguage: (text) => this.samples.language(text), speak: (e, text) => { this.spoken.push(String(text)); return Samples.spoken(text); } },
         });
+        // (a work that was brought in keeps the ids of its file: its objects are found by the names of the code too)
+        this.codes = names.$objects ?? {};
+        for (const [id, code] of Object.entries(this.codes)) if (!this.vm.targetById.has(code) && this.vm.targetById.has(id)) this.vm.targetById.set(code, this.vm.targetById.get(id));
         // the scripts that begin with a scene: how long each went on, every time
         this.begun = [];
         const raise = this.vm.raise.bind(this.vm);
@@ -108,10 +111,11 @@ export class Run {
             const w = e.width * sx, h = e.height * sy; const left = e.x - (e.lineBreak || e.textAlign === 0 ? w / 2 : e.textAlign === 1 ? 0 : w); return { e, left, right: left + w, top: e.y + h / 2, bottom: e.y - h / 2, w, h }; };
         // (the screen at the end lies over all)
         if (this.vm.displayList.some((e) => e.kind === 'entity' && e.visible && /^end\d+_shade$/.test(e.target.id))) return this;
+        const codeOf = (e) => this.codes[e.target.id] ?? e.target.id;
         const note = (key, text) => { if (!this.seen.has(key)) this.seen.set(key, `${text} (그림 "${name}")`); };
         const boxes = this.vm.displayList.filter((e) => e.kind === 'entity' && e.type === 'textBox' && !e.isClone && e.visible && String(e.text).trim() && !(e.rotation % 360)).map(box);
         for (const b of boxes) {
-            const id = b.e.target.id;
+            const id = codeOf(b.e);
             const out = Math.max(-240 - b.left, b.right - 240, -135 - b.bottom, b.top - 135);
             if (b.w > 482) note(id, `글상자 ${id}: 글이 무대보다 넓어 잘림 (너비 ${Math.round(b.w)}, 무대 480) ${short(b.e.text, 30)}`);
             // (one with a plate: eyes.js looks at the plate, which is larger)
@@ -121,7 +125,7 @@ export class Run {
         boxes.forEach((a, i) => boxes.slice(i + 1).forEach((b) => {
             const w = Math.min(a.right, b.right) - Math.max(a.left, b.left);
             const h = Math.min(a.top, b.top) - Math.max(a.bottom, b.bottom);
-            if (w > 4 && h > 0.3 * Math.min(a.h, b.h) && !/^#/.test(a.e.bgColor) && !/^#/.test(b.e.bgColor)) note(a.e.target.id + b.e.target.id, `글상자 ${a.e.target.id}와 ${b.e.target.id}의 글이 겹침`);
+            if (w > 4 && h > 0.3 * Math.min(a.h, b.h) && !/^#/.test(a.e.bgColor) && !/^#/.test(b.e.bgColor)) note(a.e.target.id + b.e.target.id, `글상자 ${codeOf(a.e)}와 ${codeOf(b.e)}의 글이 겹침`);
         }));
         return this;
     }
@@ -315,7 +319,7 @@ export class Run {
     /** { x, y, visible, size, rotation, direction, costume, text, says, strokes, fills, stamps, clones: [...] } */
     object(id) {
         const t = this.vm.targetById.get(id);
-        if (!t) throw new Error(`오브젝트 ${id} 가 없습니다 (${this.vm.targets.map((x) => x.id).join(', ')})`);
+        if (!t) throw new Error(`오브젝트 ${id} 가 없습니다 (${this.vm.targets.map((x) => this.codes[x.id] ?? x.id).join(', ')})`);
         return { ...this._entity(t.entity, id), clones: t.clones.map((c) => this._entity(c, id)) };
     }
     get errors() {
@@ -378,7 +382,8 @@ export class Run {
             const o = this.object(t.id);
             const one = (e) => `(${e.x}, ${e.y})${e.visible ? '' : ' 숨김'} 크기 ${e.size}` + (e.costume ? ` 모양 ${e.costume}` : '') + (t.objectType === 'textBox' ? ` 글 ${short(e.text, 50)}` : '') +
                 (e.says ? ` 말 ${short(e.says, 30)}` : '') + (e.strokes ? ` 선 ${e.strokes}` : '') + (e.fills ? ` 채우기 ${e.fills}` : '') + (e.stamps ? ` 도장 ${e.stamps}` : '');
-            out.push(`  ${t.id}${t.name !== t.id ? ' (' + t.name + ')' : ''}${t.sceneId !== vm.sceneId ? ' [다른 장면]' : ''}: ${one(o)}` + (o.clones.length ? `, 복제본 ${o.clones.length}개` : ''));
+            const code = this.codes[t.id] ?? t.id;
+            out.push(`  ${code}${t.name !== code ? ' (' + t.name + ')' : ''}${t.sceneId !== vm.sceneId ? ' [다른 장면]' : ''}: ${one(o)}` + (o.clones.length ? `, 복제본 ${o.clones.length}개` : ''));
             o.clones.slice(0, all ? 400 : 2).forEach((c, i) => out.push(`    복제본 ${i + 1}: ${one(c)}`));
             if (!all && o.clones.length > 2) out.push(`    … (${o.clones.length - 2}개 더)`);
         }

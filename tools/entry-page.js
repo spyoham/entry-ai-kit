@@ -75,6 +75,9 @@ export async function load(project, played = false) {
 
 const canvas = () => document.getElementById('entryCanvas');
 /** the veils out of which new scenes come: the test clicks through them, and they are not in the pictures (as in tools/run.mjs, sheet.html) */
+// (a work that was brought in keeps the ids of its file: name in the code -> id)
+let ids = new Map();
+const objectOf = (id) => E.container.getObject(ids.get(id) ?? id);
 const veils = () => E.container.getAllObjects().filter((o) => /^veil\d+_$/.test(o.id)).map((o) => o.entity.object).filter(Boolean);
 function picture() {
     const on = veils().filter((v) => v.visible);
@@ -154,7 +157,7 @@ const ACTS = {
         K.base += by;
         for (const timer of [E.engine.projectTimer, E.engine.engineTimer]) for (const k of ['start', 'pauseStart']) if (timer?.[k]) timer[k] += by;
     },
-    put(id, x, y, n) { const o = E.container.getObject(id), e = n ? o?.clonedEntities[n - 1] : o?.entity; e?.setX(x); e?.setY(y); },
+    put(id, x, y, n) { const o = objectOf(id), e = n ? o?.clonedEntities[n - 1] : o?.entity; e?.setX(x); e?.setY(y); },
     set(name, value) { if (Array.isArray(value)) this._var(name, 'lists_').setArray(value.map((data) => ({ data: typeof data === 'boolean' ? Number(data) : data }))); else this._var(name, 'variables_').setValue(value); },
 };
 
@@ -230,7 +233,7 @@ class RealRun {
     mouseUp() { this._act('point', 'up', this.at.x, this.at.y); this.let.set('mouse', this.frame); return this; }
     drag(x1, y1, x2, y2, n = 20) { this.mouseDown(x1, y1); this.frames(1); for (let k = 1; k <= n; k++) { this.mouse(x1 + ((x2 - x1) * k) / n, y1 + ((y2 - y1) * k) / n); this.frames(1); } return this.mouseUp(); }
     _middle(id, n) {
-        const o = E.container.getObject(id);
+        const o = objectOf(id);
         if (!o) throw new Error(`오브젝트 ${id} 가 없습니다`);
         const e = [o.entity, ...o.clonedEntities].filter((c) => c.getVisible())[n - 1];
         if (!e || (E.scene.scenes_.length > 1 && o.scene !== E.scene.selectedScene)) return null;
@@ -271,7 +274,7 @@ class RealRun {
             text: e.getLineBreak?.() ? whole(e.getText(), e.getWidth(), e.getHeight(), e.getFontSize()) : e.getText?.() ?? '', says: e.dialog?.message_ ?? null, strokes: count(e.brush?.shape ?? e.shape), fills: Math.max(count(e.paint?.shape ?? e.paintShape), ...(e.paintShapes ?? []).map(count)), stamps: e.stamps?.length ?? 0, vars };
     }
     object(id) {
-        const o = E.container.getObject(id);
+        const o = objectOf(id);
         if (!o) throw new Error(`오브젝트 ${id} 가 없습니다`);
         return { ...this._entity(o.entity, id), clones: o.clonedEntities.map((c) => this._entity(c, id)) };
     }
@@ -312,6 +315,7 @@ function ownRandom(seed) {
 
 let last = null;             // the run of the test, for replay
 export async function test(address, { seed, plays = [], names = {} }) {
+    ids = new Map(Object.entries(names.$objects ?? {}).map(([id, code]) => [code, id]));
     const module = await import(address);
     errors.length = 0;
     const random = ownRandom(seed);

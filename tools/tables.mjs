@@ -24,7 +24,7 @@ export function readCsv(text) {
 const number = (v) => (typeof v === 'string' && v.trim() !== '' && String(Number(v)) === v.trim() ? Number(v) : v);
 
 /** -> { list: what goes into the project, known: { name: { id, columns, charts } } for the compiler }. fail(message) stops the build */
-export function makeTables(tables = {}, dir, fail) {
+export function makeTables(tables = {}, dir, fail, ids = {}) {
     const list = [], known = {};
     Object.entries(tables).forEach(([name, given], n) => {
         let t = given;
@@ -35,7 +35,7 @@ export function makeTables(tables = {}, dir, fail) {
             t = { columns: columns ?? [], rows };
         }
         if (!Array.isArray(t?.columns) || !Array.isArray(t.rows ?? []) || !(t.rows ?? []).every(Array.isArray)) fail(`tables.${name}: { columns: ['이름', '점수'], rows: [['민수', 90], …] } 나 'data/파일.csv' 로 적습니다`);
-        const columns = t.columns.map(String), id = 'tb' + String(n + 1).padStart(2, '0'), rows = t.rows ?? [];
+        const columns = t.columns.map(String), id = ids[name] ?? 'tb' + String(n + 1).padStart(2, '0'), rows = t.rows ?? [];
         const twice = columns.find((c, i) => columns.indexOf(c) !== i);
         if (twice !== undefined && !t.raw) fail(`tables.${name}: 열 이름 '${twice}' 이(가) 두 번 나옵니다`);
         const long = rows.findIndex((r) => r.length !== columns.length);

@@ -1,5 +1,6 @@
 // Brings a work that was made elsewhere into the kit: an .ent file -> works/<name>/ (work.mjs, main.js, test.mjs, img/, snd/, data/).
-// Then it is built again and both are run side by side with the same keys and mouse: every value has to be the same.
+// Then it is built again and looked at block by block: it has to be the same file (the blocks, their places, all ids). Where the
+// usual words of the code would make other blocks, the block is written as raw('type', …). See exact.mjs.
 //   node tools/import.mjs 파일.ent [works/<name>] [--again] [--offline]
 // --again: over a folder an earlier import made. --offline: pictures and sounds of Entry's own library are not fetched.
 // Part of the Entry AI kit. Made by spyoham.
@@ -8,7 +9,9 @@ import path from 'node:path';
 import url from 'node:url';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
-import { decompile, quoted, literal, numeral } from './decompile.mjs';
+import { decompile, each, quoted, literal, numeral } from './decompile.mjs';
+import { Original, baseOf, idsOf, differences, parsed, silent, firstDifference } from './exact.mjs';
+import { makeTar } from './pack.mjs';
 import { readEnt, findAsset } from './runner/ent.js';
 import { parseFont } from './runner/project.js';
 import { loadRows } from './runner/table.js';
@@ -34,11 +37,14 @@ const fileName = (s) => String(s).normalize('NFC').replace(/[^\p{L}\p{Nd}_-]+/gu
 
 /**
  * Writes the files of a work and builds it. project: as Entry keeps it, files: Map(path in the .ent -> bytes).
- * fetchAsset(address) -> bytes or null: for pictures and sounds that is not in the file. -> { d: what decompile gives, notes: [texts], built: what buildWork gives }
+ * fetchAsset(address) -> bytes or null: for pictures and sounds that is not in the file. bytes: the .ent file itself.
+ * -> { d: what decompile gives, notes: [texts], built: what buildWork gives, rough: how many blocks are written as raw(…), differs: the first thing that is not as in the file, or null }
  */
-export async function writeWork(project, files, dir, { title = project.name, fetchAsset = async () => null, out } = {}) {
+export async function writeWork(project, files, dir, { title = project.name, fetchAsset = async () => null, out, bytes = null } = {}) {
     const notes = [], header = `${title} — ${path.basename(dir)} (.ent 에서 옮긴 작품)`;
-    let d = decompile(project, { header });
+    // (read once: the blocks that have to be written more plainly are remembered as they are)
+    const rough = new Set(), open = { ...project, objects: (project.objects ?? []).map((o) => ({ ...o, script: parsed(o.script) })), functions: (project.functions ?? []).map((f) => ({ ...f, content: parsed(f.content) })) };
+    let d = decompile(open, { header, rough });
     fs.mkdirSync(dir, { recursive: true });
 
     // ---- pictures and sounds: a file for each, one that is used twice only once
@@ -113,7 +119,6 @@ export async function writeWork(project, files, dir, { title = project.name, fet
         if (plain) { const file = `data/${fileName(name)}.csv`; fs.writeFileSync(path.join(dir, file), [columns, ...rows].map((r) => r.map(csv).join(',')).join('\n') + '\n'); return `        ${quoted(name)}: ${quoted(file)},`; }
         return `        ${quoted(name)}: { columns: ${code(columns)}, ${odd ? 'raw: true, ' : ''}rows: [${rows.map((r) => code(r)).join(', ')}]${charts.length ? `, charts: ${JSON.stringify(charts)}` : ''} },`;
     });
-    if (!fs.readdirSync(path.join(dir, 'data')).length) fs.rmdirSync(path.join(dir, 'data'));
     const shown = {}, place = (v) => ({ x: Number(v.x) || 0, y: -(Number(v.y) || 0), ...(v.visible ? {} : { visible: false }) });
     const later = new Set([...JSON.stringify([d.objects.map((o) => o.scripts), project.functions]).matchAll(/"type\\?":\\?"show_(?:variable|list)\\?",.{0,200}?\\?"params\\?":\[\\?"([^"\\]+)/g)].map((m) => m[1]));
     for (const v of d.variables) if (v.raw.visible || later.has(v.id)) shown[v.code] = { ...place(v.raw), ...(v.list ? { width: Number(v.raw.width) || 100, height: Number(v.raw.height) || 120 } : {}) };
@@ -130,7 +135,7 @@ export async function writeWork(project, files, dir, { title = project.name, fet
         '',
         'export default {',
         `    name: ${quoted(title)}, speed: ${speed},`,
-        '    asIs: true,             // 다른 데서 만든 작품: 앞뒤 순서 같은 것을 저절로 고치지 않고 적힌 대로 만듭니다',
+        "    original: 'data/original.ent',     // 가져온 원본: 고치지 않은 것은 블록의 자리와 메모까지 원본 그대로 만듭니다",
         ...(many ? [`    scenes: ${code(d.scenes)},`] : d.scenes[0] && d.scenes[0] !== '장면 1' ? [`    scenes: ${code(d.scenes)},`] : []),
         ...(far ? ["    data: JSON.parse(fs.readFileSync(new URL('data/lists.json', import.meta.url), 'utf8')),        // 긴 리스트"] : []),
         ...(shared.length ? [`    shared: ${code(shared)},`] : []), ...(realtime.length ? [`    realtime: ${code(realtime)},`] : []),
@@ -154,17 +159,37 @@ export default function (t) {
 `);
     const again = d.objects.flatMap((o) => [...o.pictures, ...o.sounds]).filter((x) => x.name !== String(x.was.name ?? ''));
     if (again.length) notes.push(`한 오브젝트 안에서 이름이 겹치던 모양·소리 ${again.length}개에 번호를 붙였습니다 ('${again[0].was.name ?? ''}' → '${again[0].name}'). 모양 이름을 읽어 쓰는 코드가 있으면 볼 것`);
-    if (d.detached.blocks) notes.push(`시작 블록에 이어지지 않아 아무 때도 돌지 않는 블록 ${d.detached.blocks}개(덩어리 ${d.detached.pieces}개)는 옮기지 않았습니다`);
+    if (d.detached.blocks) notes.push(`시작 블록에 이어지지 않아 돌지 않는 블록 ${d.detached.blocks}개(덩어리 ${d.detached.pieces}개)는 on('detached', …) 로 적었습니다`);
     for (const [why, n] of d.missing) notes.push(`${why}: ${n}곳`);
-    // (functions whose variables may hold an empty text: they go on reading it as Entry does)
-    let built = await buildWork(dir, { out });
-    for (const native = new Set(); built.texts.length;) {
-        for (const f of built.texts) native.add(f);
-        d = decompile(project, { header, native });
+
+    // ---- what the code becomes, against the blocks of the file: what comes out differently is written more plainly
+    const ids = idsOf(d), original = new Original(project, files, ids);
+    for (let round = 0; round < 60; round++) {
+        const prog = await buildWork(dir, { original, codeOnly: true }), made = new Map(prog.functions.map((f) => [String(f.id), f]));
+        let found = 0;
+        const compare = (now, was) => {
+            found += differences(now, was, rough);
+            if (rough.delete('all')) each(was, (b) => { rough.add(b); });
+        };
+        for (const f of d.functions) {
+            if (f.kept) continue;
+            const head = JSON.parse(made.get(f.id).content)[0][0];
+            compare([...(head.statements[0] ?? []), ...(f.value && head.params[3] ? [head.params[3]] : [])], [...f.body, ...(f.value && f.head.params?.[3]?.type ? [f.head.params[3]] : [])]);
+        }
+        for (const o of d.objects) {
+            const now = prog.objectScripts[o.id] ?? [];
+            o.scripts.filter((t) => !silent(t)).forEach((t, i) => compare(now[i] ?? [], t));
+        }
+        if (!found) break;
+        d = decompile(open, { header, rough });
         fs.writeFileSync(path.join(dir, 'main.js'), d.source);
-        built = await buildWork(dir, { out });
     }
-    return { d, notes, built };
+    // ---- and everything else: what the kit makes of work.mjs now, so that a later change can be told from it
+    const draft = await buildWork(dir, { original, out });
+    fs.writeFileSync(path.join(dir, 'data', 'original.ent'), bytes ?? zlib.gzipSync(makeTar(new Map([...files, ['temp/project.json', Buffer.from(JSON.stringify(project))]]))));
+    fs.writeFileSync(path.join(dir, 'data', 'original.json'), JSON.stringify({ ids, base: baseOf(draft.project, project) }));
+    const built = await buildWork(dir, { out });
+    return { d, notes, built, rough: d.source.split(/\braw\('/).length - 1, differs: firstDifference(project, built.project) };
 }
 
 /** the pairs sameRun() needs. built: what buildWork gives */
@@ -172,10 +197,10 @@ export function pairsOf(d, built) {
     const now = new Map(built.project.variables.map((v) => [built.names[v.id] ?? v.name, v]));
     return {
         variables: d.variables.filter((v) => now.has(v.code)).map((v) => ({ code: v.code, list: v.list, was: v.id, now: now.get(v.code).id, owner: v.owner ? [String(v.owner.was.id), v.owner.id] : null })),
-        objects: d.objects.map((o) => [String(o.was.id), o.id, o.id]),
+        objects: d.objects.map((o) => [String(o.was.id), String(o.was.id), o.id]),
     };
 }
-export const countBlocks = (project) => [...project.objects.map((o) => o.script), ...(project.functions ?? []).map((f) => f.content)].reduce((n, s) => n + (typeof s === 'string' ? s : JSON.stringify(s)).split(/"type":"/).length - 1, 0);
+export const countBlocks = (project) => [...(project.objects ?? []).map((o) => o.script), ...(project.functions ?? []).map((f) => f.content)].reduce((n, s) => n + (typeof s === 'string' ? s : JSON.stringify(s ?? [])).split(/"type":"/).length - 1, 0);
 
 if (process.argv[1] && import.meta.url === url.pathToFileURL(path.resolve(process.argv[1])).href) {
     checkCredit();
@@ -184,8 +209,9 @@ if (process.argv[1] && import.meta.url === url.pathToFileURL(path.resolve(proces
     if (!file) stop("쓰는 법: node tools/import.mjs 파일.ent [works/<이름>]\n사이트의 작품은 작품 페이지의 '리메이크하기'나 '코드 보기'로 만들기 화면을 연 뒤 '저장하기 → 내 컴퓨터에 저장하기'로 .ent 파일을 받아 옵니다 (만든 사람의 허락과 라이선스를 지킵니다)");
     if (/^https?:/.test(file)) stop("주소에서 바로 가져오지는 않습니다: 작품을 만들기 화면에서 열어 '저장하기 → 내 컴퓨터에 저장하기'로 받은 .ent 파일을 적어 주세요");
     if (!fs.existsSync(file)) stop(`${file}: 그런 파일이 없습니다`);
+    const bytes = fs.readFileSync(file);
     let read;
-    try { read = await readEnt(new Uint8Array(fs.readFileSync(file)), (b) => new Uint8Array(zlib.gunzipSync(b))); } catch (e) { stop(`${file}: 엔트리 작품 파일(.ent)이 아닙니다 (${e.message})`); }
+    try { read = await readEnt(new Uint8Array(bytes), (b) => new Uint8Array(zlib.gunzipSync(b))); } catch (e) { stop(`${file}: 엔트리 작품 파일(.ent)이 아닙니다 (${e.message})`); }
     const name = plain[1] ? path.basename(plain[1]) : fileName(path.basename(file).replace(/\.ent$/i, '')).toLowerCase();
     const dir = plain[1] && /[\\/]/.test(plain[1]) ? path.resolve(plain[1]) : path.join(ROOT, 'works', name);
     if (fs.existsSync(dir) && fs.readdirSync(dir).length && !args.includes('--again')) stop(`${path.relative(process.cwd(), dir) || dir} 에 이미 작품이 있습니다: 다른 이름을 적거나(node tools/import.mjs ${file} works/이름), 다시 가져와 덮어쓰려면 --again 을 붙입니다`);
@@ -196,17 +222,20 @@ if (process.argv[1] && import.meta.url === url.pathToFileURL(path.resolve(proces
     };
     const { project, files } = read;
     let made;
-    try { made = await writeWork(project, files, dir, { title: String(project.name || path.basename(file).replace(/\.ent$/i, '')), fetchAsset }); } catch (e) { if (!(e instanceof BuildError)) throw e; stop(`${path.relative(process.cwd(), dir) || dir} 에 옮겨 적었지만 다시 만들지 못했습니다. main.js 의 이 곳을 고칩니다:\n${e.message}`); }
-    const { d, notes, built } = made;
+    try { made = await writeWork(project, files, dir, { title: String(project.name || path.basename(file).replace(/\.ent$/i, '')), fetchAsset, bytes }); } catch (e) { if (!(e instanceof BuildError)) throw e; stop(`${path.relative(process.cwd(), dir) || dir} 에 옮겨 적었지만 다시 만들지 못했습니다. main.js 의 이 곳을 고칩니다:\n${e.message}`); }
+    const { d, notes, built, rough, differs } = made;
     const { loadEnt } = await import('./check.mjs');
     const at = path.relative(process.cwd(), dir).replace(/\\/g, '/') || dir;
     console.log(`가져왔습니다: ${at}/  장면 ${d.scenes.length}, 오브젝트 ${d.objects.length}, 스크립트 ${d.scripts.length}, 함수 ${d.functions.length}, 변수 ${d.variables.filter((v) => !v.list).length}, 리스트 ${d.variables.filter((v) => v.list).length}, main.js ${d.source.split('\n').length}줄`);
-    const r = sameRun(project, await loadEnt(built.file), pairsOf(d, built));
+    // (the same file does the same: only one that differs has to be run)
+    const r = differs ? sameRun(project, await loadEnt(built.file), pairsOf(d, built)) : null;
     for (const n of notes) console.log('볼 것: ' + n);
-    if (r.stopped) console.log(`볼 것: 원본이 스스로 멈추는 때가 있습니다 — ${r.stopped}`);
+    if (r?.stopped) console.log(`볼 것: 원본이 스스로 멈추는 때가 있습니다 — ${r.stopped}`);
+    if (rough) console.log(`보통 문법에 없는 모양이라 raw('블록', …) 로 적은 곳: ${rough}곳`);
     console.log(`다시 만들었습니다: ${path.relative(process.cwd(), built.file)} (블록 ${countBlocks(project)}개 → ${built.stats.blocks}개)`);
-    if (r.differs) console.log(`원본과 다른 곳: ${r.differs.frame}프레임째 ${r.differs.what}: 원본 ${r.differs.was}, 옮긴 것 ${r.differs.now}${r.differs.last ? ` (그때까지 한 일: ${r.differs.last})` : ''}`);
-    else console.log(`원본과 견줌: 같은 키와 마우스로 ${r.plays}판, ${r.frames}프레임을 돌려 모든 변수·리스트·오브젝트가 같았습니다`);
+    if (!r) console.log('원본과 견줌: 모든 블록과 그 자리, 메모, 변수, 오브젝트, id가 원본과 똑같습니다');
+    else if (r.differs) console.log(`원본과 다른 곳: ${r.differs.frame}프레임째 ${r.differs.what}: 원본 ${r.differs.was}, 옮긴 것 ${r.differs.now}${r.differs.last ? ` (그때까지 한 일: ${r.differs.last})` : ''}`);
+    else console.log(`원본과 견줌: 파일이 한 곳에서 다르지만 (${differs}), 같은 키와 마우스로 ${r.plays}판, ${r.frames}프레임을 돌려 모든 변수·리스트·오브젝트가 같았습니다`);
     console.log(`다음: node tools/show.mjs ${at} (무엇이 들어 있는지), 고친 뒤 node tools/check.mjs ${at}`);
     process.exit(0);
 }

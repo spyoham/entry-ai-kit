@@ -61,7 +61,7 @@ const slimText = (t) => { try { return JSON.stringify(slim(JSON.parse(t))); } ca
  *   sounds: [{ id, name, buf, ext, duration }], entity: {...}, text, script, rotateMethod, lock, selected (which picture, from 1) }
  * scenes: [{ id, name }]
  */
-export function packEnt(outFile, { name, objects, variables, functions, messages = [], scenes = [{ id: 'sc01', name: '장면 1' }], tables = [], speed = 60, expansionBlocks = [], aiUtilizeBlocks = [], windows = [] }) {
+export function packEnt(outFile, { name, objects, variables, functions, messages = [], scenes = [{ id: 'sc01', name: '장면 1' }], tables = [], speed = 60, expansionBlocks = [], aiUtilizeBlocks = [], windows = [], original = null }) {
     const files = new Map();
     const store = (buf, kind, ext) => {
         const h = crypto.createHash('sha1').update(buf).digest('hex').slice(0, 32);
@@ -98,8 +98,10 @@ export function packEnt(outFile, { name, objects, variables, functions, messages
         expansionBlocks, aiUtilizeBlocks, hardwareLiteBlocks: [], externalModules: [], externalModulesLite: [],
         name, isPracticalCourse: false,
     };
-    files.set('temp/project.json', Buffer.from(JSON.stringify({ ...project, objects: project.objects.map((o) => ({ ...o, script: slimText(o.script) })), functions: project.functions.map((f) => ({ ...f, content: slimText(f.content) })) })));
+    // (a work that was brought in: what was not changed is as it was in its file, see exact.mjs)
+    const settled = original && !original.draft ? original.settle(project, files) : null;
+    if (!settled) files.set('temp/project.json', Buffer.from(JSON.stringify({ ...project, objects: project.objects.map((o) => ({ ...o, script: slimText(o.script) })), functions: project.functions.map((f) => ({ ...f, content: slimText(f.content) })) })));
     fs.mkdirSync(path.dirname(path.resolve(outFile)), { recursive: true });
-    fs.writeFileSync(outFile, zlib.gzipSync(makeTar(files), { level: 9 }));
-    return project;
+    fs.writeFileSync(outFile, zlib.gzipSync(makeTar(settled?.files ?? files), { level: 9 }));
+    return settled?.project ?? project;
 }
